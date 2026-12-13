@@ -31,6 +31,30 @@ const POOL_SB = {
    through two days after the last — walked one day at a time, events merged by id. ESPN files a game
    under its EASTERN day, which the padding absorbs. Mirrors dayList()/fetchScoreboard() in
    api/football-pool.js exactly; change both or neither. */
+/* ⛔ THE COLLEGE FEED STOPPED HONOURING THE DATE (found 2026-12-13, Army-Navy). Once the bowl
+   schedule was published (between 12-09 and 12-12), `college-football/scoreboard?dates=<day>&groups=80`
+   ignores the date and answers the whole bowl list — 47 events, 12-15 through 01-26, the same for
+   every day asked. Army-Navy (401862844, Sat 12-12, final ARMY 27 NAVY 24) was never in it, so the
+   tracker showed it not started and the server's auto-finalize would never have scored the week.
+   Measured on both ESPN hosts: adding `&seasontype=2` restores the per-day answer (12-12 -> Army-Navy
+   alone; 12-19 -> that day's bowls too); `scoreboard/<eventId>` answers one event in the same shape
+   as an `events[]` entry, 404 for an unknown id. NFL was unaffected. Three defenses, because the
+   seasontype fix is an undocumented quirk:
+     1. college day reads add `&seasontype=2`;
+     2. an event dated outside the padded window below is dropped before it is merged — a feed
+        answering a different day must never land, because every event is also keyed AWAY@HOME and
+        a hand-built game would resolve to a different game with the same matchup;
+     3. any ESPN-numbered, non-manual game the sweep did not return is read by id
+        (`scoreboard/<id>`), accepted only if the answer carries that exact id.
+   Mirrors slateWindow()/fetchScoreboard() in api/football-pool.js exactly; change both or neither. */
+function slateWindow(games) {
+  const ds = games.map(g => Date.parse(g.date)).filter(t => !isNaN(t));
+  if (!ds.length) return null;
+  const DAY = 864e5, day0 = t => Math.floor(t / DAY) * DAY;
+  // 00:00Z of the day before the first game's UTC day, up to (not including) 00:00Z three days
+  // after the last game's UTC day — exactly the span dayList() walks.
+  return { lo: day0(Math.min(...ds)) - DAY, hi: day0(Math.max(...ds)) + 3 * DAY };
+}
 function dayList(games) {
   const ds = games.map(g => new Date(g.date)).filter(d => !isNaN(d));
   if (!ds.length) return [];
@@ -46,18 +70,33 @@ function dayList(games) {
 async function liveScores(games) {
   const out = {};
   for (const lg of ['nfl', 'cfb']) {
-    if (!games.some(g => g.league === lg)) continue;
+    const mine = games.filter(g => g.league === lg);
+    if (!mine.length) continue;
     try {
       const byId = new Map();
-      await Promise.all(dayList(games.filter(g => g.league === lg)).map(async day => {
+      const win = slateWindow(mine);
+      const inWin = e => { const t = Date.parse(e.date); return !!win && t >= win.lo && t < win.hi; };
+      await Promise.all(dayList(mine).map(async day => {
         try {
-          const j = await (await fetch(POOL_SB[lg] + '?dates=' + day + (lg === 'cfb' ? '&groups=80' : ''), { cache: 'no-store' })).json();
-          for (const e of (j.events || [])) if (e && e.id != null) byId.set(String(e.id), e);
+          const j = await (await fetch(POOL_SB[lg] + '?dates=' + day + (lg === 'cfb' ? '&groups=80&seasontype=2' : ''), { cache: 'no-store' })).json();
+          for (const e of (j.events || [])) if (e && e.id != null && inWin(e)) byId.set(String(e.id), e);
         } catch (e) { /* one bad day leaves that day's games unscored ("—"); the others still render */ }
       }));
+      // By id, for every ESPN-numbered game the sweep did not return (2026-12-13, see above).
+      const want = [...new Set(mine.filter(g => !g.manual).map(g => String(g.id).split('#')[0]).filter(id => /^\d+$/.test(id)))];
+      await Promise.all(want.filter(id => !byId.has(id)).map(async id => {
+        try {
+          const r = await fetch(POOL_SB[lg] + '/' + id, { cache: 'no-store' });
+          if (!r.ok) return;
+          const e = await r.json();
+          if (e && typeof e === 'object' && String(e.id) === id) byId.set(id, e);
+        } catch (e) { /* that game stays unscored ("—") */ }
+      }));
       for (const e of byId.values()) {
-        const c = e.competitions[0];
-        const home = c.competitors.find(x => x.homeAway === 'home'), away = c.competitors.find(x => x.homeAway === 'away');
+        const c = (e.competitions || [])[0];
+        if (!c) continue;
+        const home = (c.competitors || []).find(x => x.homeAway === 'home'), away = (c.competitors || []).find(x => x.homeAway === 'away');
+        if (!home || !away) continue;
         const sc = {
           homeScore: Number(home.score || 0), awayScore: Number(away.score || 0),
           state: c.status && c.status.type ? c.status.type.state : undefined,
@@ -608,5 +647,6 @@ if (typeof module !== 'undefined' && module.exports) {
     rankOf, espnGameUrl, teamLabel, gameTitle, gameTitleHtml, leagueBadge,
     WEEKLY_STAKE, weekWinners, weekEntrants, seasonLedger, fmtMoney,
     RUN_WEEKS, weekNumOf, runOf, runLedgers,
+    liveScores, dayList, slateWindow,
   };
 }

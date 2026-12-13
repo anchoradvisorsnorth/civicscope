@@ -10,7 +10,7 @@
 const CODE = () => process.env.FOOTBALL_POOL_CODE;
 // Bump on every change to this file — GET ?ver=1 returns it, so the LIVE function build is verifiable
 // (the Vercel webhook has served stale function builds before; see CLAUDE.md deploy gotcha 2026-07-16).
-const VER = '3.23.0-monday-games';  // Monday games allowed (Mike, 2026-11-23); a week with a Monday game announces Tuesday 07:30 ET (Keith)
+const VER = '3.24.0-game-by-id';  // college day reads add seasontype=2, off-window events dropped, unreturned games read by ESPN id (Army-Navy, 2026-12-13)
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -701,20 +701,59 @@ export default async function handler(req, res) {
     for (const d = new Date(min); d <= max; d.setDate(d.getDate() + 1)) days.push(f(d));
     return days;
   };
+  /* ⛔ THE COLLEGE FEED STOPPED HONOURING THE DATE (found 2026-12-13, Army-Navy). Once the bowl
+     schedule was published (between 12-09 and 12-12), `college-football/scoreboard?dates=<day>&groups=80`
+     ignores the date and answers the whole bowl list — 47 events, 12-15 through 01-26, the same for
+     every day asked. Army-Navy (401862844, Sat 12-12, final ARMY 27 NAVY 24) was never in it, so the
+     hourly auto-finalize would never have seen it final and the week would never have scored.
+     Measured on both ESPN hosts: adding `&seasontype=2` restores the per-day answer (12-12 -> Army-Navy
+     alone; 12-19 -> that day's bowls too); `scoreboard/<eventId>` answers one event in the same shape
+     as an `events[]` entry, 404 for an unknown id. NFL was unaffected. Three defenses, because the
+     seasontype fix is an undocumented quirk:
+       1. college day reads add `&seasontype=2`;
+       2. an event dated outside the padded window below is dropped before it is merged — a feed
+          answering a different day must never land, because every event is also keyed AWAY@HOME and
+          a hand-built game would resolve to a different game with the same matchup;
+       3. any ESPN-numbered, non-manual game the sweep did not return is read by id
+          (`scoreboard/<id>`), accepted only if the answer carries that exact id; a failure is a note.
+     Mirrors slateWindow()/liveScores() in pool/scoring.js exactly; change both or neither. */
+  const slateWindow = (games) => {
+    const ds = games.map(g => Date.parse(g.date)).filter(t => !isNaN(t));
+    if (!ds.length) return null;
+    const DAY = 864e5, day0 = (t) => Math.floor(t / DAY) * DAY;
+    // 00:00Z of the day before the first game's UTC day, up to (not including) 00:00Z three days
+    // after the last game's UTC day — exactly the span dayList() walks.
+    return { lo: day0(Math.min(...ds)) - DAY, hi: day0(Math.max(...ds)) + 3 * DAY };
+  };
   /* Every ESPN event for one league across the slate's days, merged by id. Shared by fetchFinals()
      and fetchLines() so the two feed readers cannot drift apart in how they ask. */
   async function fetchScoreboard(lg, games) {
     const events = new Map();
     const notes = [];
     const days = dayList(games);
+    const win = slateWindow(games);
+    const inWin = (e) => { const t = Date.parse(e.date); return !!win && t >= win.lo && t < win.hi; };
     await Promise.all(days.map(async (day) => {
-      const url = `${SB_SERVER[lg]}?dates=${day}${lg === 'cfb' ? '&groups=80' : ''}`;
+      const url = `${SB_SERVER[lg]}?dates=${day}${lg === 'cfb' ? '&groups=80&seasontype=2' : ''}`;
       try {
         const r = await fetch(url, { headers: { 'User-Agent': 'the-pool/1.0' } });
         if (!r.ok) { notes.push(`${lg} ${day}: HTTP ${r.status}`); return; }
         const j = await r.json();
-        for (const e of (j.events || [])) if (e && e.id != null) events.set(String(e.id), e);
+        for (const e of (j.events || [])) if (e && e.id != null && inWin(e)) events.set(String(e.id), e);
       } catch (e) { notes.push(`${lg} ${day}: ${e.message}`); }
+    }));
+    // By id, for every ESPN-numbered game the sweep did not return (2026-12-13, see above).
+    const want = [...new Set((games || []).filter(g => !g.manual).map(g => String(g.id).split('#')[0]).filter(id => /^\d+$/.test(id)))];
+    await Promise.all(want.filter(id => !events.has(id)).map(async (id) => {
+      try {
+        const r = await fetch(`${SB_SERVER[lg]}/${id}`, { headers: { 'User-Agent': 'the-pool/1.0' } });
+        // 404 = ESPN answered and carries no such event: not a note, so lock_slate reports it, never blocks it.
+        if (r.status === 404) return;
+        if (!r.ok) { notes.push(`${lg} event ${id}: HTTP ${r.status}`); return; }
+        const e = await r.json();
+        if (!e || typeof e !== 'object' || String(e.id) !== id) { notes.push(`${lg} event ${id}: answered a different event`); return; }
+        events.set(id, e);
+      } catch (e) { notes.push(`${lg} event ${id}: ${e.message}`); }
     }));
     return { events: [...events.values()], notes };
   }
