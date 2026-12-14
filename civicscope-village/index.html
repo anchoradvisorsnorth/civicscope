@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- civicscope-village v2.3.0 | 2026-10-08 — a village's front door, behind Google sign-in; ?next= returns to Well Testing after sign-in -->
+<!-- civicscope-village v2.4.0 | 2026-12-13 — a village's front door, behind Google sign-in; ?next= returns to Well Testing after sign-in; Ask card removed (Ask Centreville retired 2026-12-13) -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -182,8 +182,8 @@ async function loadTenant() {
     $('mark').hidden = false;
   }
   $('foot').innerHTML = 'CivicScope builds these from the ' + esc(noun()) + '’s own records. '
-    + 'Answers and reports are working tools, not legal advice or a filed submission — '
-    + 'check anything that matters against the source document.';
+    + 'Reports are working tools, not a filed submission. '
+    + 'Check anything that matters against the source records.';
 }
 
 /** The tools this person may actually open. Entitlement is data on their row, never a guess. */
@@ -192,20 +192,11 @@ function renderCards(user, opts) {
   const short = TENANT.short_label || TENANT.label;
   const cards = [];
 
-  // ── Ask <Village> ────────────────────────────────────────────────────────────────────
-  // Named for the village because that is what it is — the village's own documents, not a
-  // general legal search. Only offered when the corpus is actually answering.
-  if (TENANT.active) {
-    cards.push(card(
-      '/' + SLUG + '/ask',
-      'Ask ' + short,
-      'Ask a question in plain English and get an answer drawn from the ' + esc(noun()) + '’s own '
-        + 'ordinances and zoning rules — with a link to the source document every time.',
-      '<strong>' + (CORPUS.documents || 0) + '</strong> documents indexed'
-        + (CORPUS.passages ? ' · ' + CORPUS.passages.toLocaleString() + ' searchable passages' : '')
-        + (CORPUS.transcribed ? ' · ' + CORPUS.transcribed + ' transcribed from scans' : '')
-    ));
-  }
+  // ── Ask <Village> card REMOVED 2026-12-13 (Keith: "Let's sunset Ask Centreville while we are at
+  // it. Centreville is just well testing."). /<slug>/ask now 301s to this page (vercel.json) and
+  // POST /api/muni-ask answers 410. The village lookup above (GET /api/muni-ask) is unchanged:
+  // this page, Well Testing and api/water-town.js still read the same muni_tenants row. A village
+  // with no water supply now gets the honest "No tools are switched on" line below.
 
   // ── Well Testing ─────────────────────────────────────────────────────────────────────
   // Shown when this village has a supply on the platform (muni_tenants.water_wssn) AND this

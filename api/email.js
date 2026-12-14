@@ -1,6 +1,7 @@
 // api/email.js — CivicScope transactional email
 // Handles Free/Pro (CS-branded) and GC White Label (GC-branded) emails
 // Uses Resend — CS reports send from info@civicscope.io, GC reports send from info@civicscope.io but brand as GC
+// 2026-12-13: send_report, pro_capture and notify_capture retired (410, no send). contact_inquiry unchanged.
 
 const SANDBOX_MODE = process.env.SANDBOX_MODE || 'send'; // 'log' or 'send'
 
@@ -17,6 +18,18 @@ export default async function handler(req, res) {
 
   try {
     const { action, data } = req.body;
+
+    /* ── RETIRED ACTIONS (2026-12-13) ─────────────────────────────────────────────────────────
+       The cost tools, the Pro page and the cost landing pages were retired by redirect in
+       vercel.json. These three actions were called only from those pages (checked by grep of the
+       whole Cowork tree), so they now answer 410 before reading `data`, building any email or
+       calling Resend. The builders below are kept so this is a one-line revert.
+       KEPT: `contact_inquiry` (the Well Testing sales page form) and `notify_lead`, which already
+       sends nothing and whose exact {sent:false, folded:'daily-digest'} answer is the deploy
+       endpoint check's contract (scripts/verify-api-endpoints.js). */
+    if (action === 'send_report' || action === 'pro_capture' || action === 'notify_capture') {
+      return res.status(410).json({ error: 'This form is retired.', retired: true, sent: false });
+    }
 
     // ── Send report to user ──────────────────────────────────────────────────
     if (action === 'send_report') {

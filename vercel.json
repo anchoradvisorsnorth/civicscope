@@ -252,6 +252,16 @@
       "statusCode": 301
     },
     {
+      "source": "/centreville/ask(/.*)?",
+      "destination": "/centreville",
+      "statusCode": 301
+    },
+    {
+      "source": "/civicscope-muni(/.*)?",
+      "destination": "/",
+      "statusCode": 301
+    },
+    {
       "source": "/mytesla(/.*)?",
       "destination": "/",
       "statusCode": 307
@@ -343,10 +353,6 @@
     {
       "source": "/centreville",
       "destination": "/civicscope-village/index.html"
-    },
-    {
-      "source": "/centreville/ask",
-      "destination": "/civicscope-muni/index.html"
     },
     {
       "source": "/water/review",

@@ -1,5 +1,8 @@
 // api/muni-ask.js — answer a question from a municipality's own published documents.
 //
+// RETIRED 2026-12-13 (question answering only): POST now answers 410 before doing any work. The
+// GET village lookup (?tenant=<slug>) is unchanged and still serves /centreville and Well Testing.
+//
 // WHAT THIS IS
 // Centreville publishes its entire code of ordinances, its zoning book, and years of planning and
 // council minutes as hundreds of PDFs in a public Google Drive tree. They are public and complete
@@ -192,6 +195,22 @@ export default async function handler(req, res) {
     } catch {
       return res.status(503).json({ error: 'Corpus is unavailable.' });
     }
+  }
+
+  /* ⛔ QUESTION ANSWERING IS RETIRED (Keith, 2026-12-13: "Let's sunset Ask Centreville while we are
+     at it. Centreville is just well testing."). A POST is answered HERE, before the configuration
+     check, before any database read, before any model call and before any usage logging, so a
+     cached Ask page or an old script costs nothing and writes nothing. 410 Gone: the resource
+     existed and is intentionally no longer available.
+     The GET lookup above is deliberately untouched: /centreville, the Well Testing pages, the
+     deploy endpoint check and the health monitor all read the village record through it.
+     Everything below this line is now unreachable; it is kept so the retirement is a one-block
+     revert, and because the push script cannot delete a file from the public repo anyway. */
+  if (req.method === 'POST') {
+    return res.status(410).json({
+      error: 'Ask is retired. CivicScope no longer answers questions about municipal documents.',
+      retired: true,
+    });
   }
 
   if (req.method !== 'POST') return res.status(405).json({ error: 'GET or POST only' });

@@ -1,5 +1,6 @@
 <!DOCTYPE html>
-<!-- civicscope-legal/privacy.html v1.0.0 | 2026-08-25 — CivicScope privacy policy.
+<!-- civicscope-legal/privacy.html v1.1.0 | 2026-12-13 — CivicScope privacy policy. v1.1.0: Ask and the
+     cost tools described as retired; contact form given its own heading. Handling unchanged.
      Written because Google will not publish an External OAuth consent screen without one, and the
      only policy on this domain was "The Pool" — a private sports pool that has nothing to do with
      CivicScope and would have been actively misleading on a municipal product's sign-in dialog.
@@ -49,17 +50,17 @@
 
   <div class="eyebrow">CivicScope</div>
   <h1>Privacy Policy</h1>
-  <p class="updated">Last updated 25 August 2026</p>
+  <p class="updated">Last updated 13 December 2026</p>
 
-  <p class="lead">CivicScope builds tools for small municipalities — construction cost estimates,
-    question-answering over a village’s own published documents, and daily record-keeping for a
-    water plant. This page says what we collect, why, and who else touches it.</p>
+  <p class="lead">CivicScope builds Well Testing, a tool that keeps the daily records of a small
+    municipality’s water plant. This page says what we collect, why, and who else touches it.</p>
 
   <div class="box">
     <p><strong>The short version.</strong> We collect what the tools need to work and nothing for
       advertising. <strong>We do not sell personal information and we do not share it with
-      advertisers.</strong> We use no advertising or cross-site tracking cookies. Most CivicScope
-      tools can be used without giving us your name at all.</p>
+      advertisers.</strong> We use no advertising or cross-site tracking cookies. You can read our
+      public pages without an account. A town’s office staff sign in with Google, and the crew at the
+      water plant pick their name on the plant’s tablet, with a PIN if their town has turned one on.</p>
   </div>
 
   <h2>Who we are</h2>
@@ -88,25 +89,28 @@
     It is signed by us and carries your Google account identifier, your email address and the
     identifier of your access record — nothing else. Signing out clears it.</p>
 
-  <h3>If you ask a question in an “Ask &lt;Village&gt;” tool</h3>
-  <p>We store <strong>the text of the question</strong>, how many passages it matched, how long it
-    took, a random visitor identifier held in your browser, and — if you arrived through a tracked
-    invitation link — which link. <strong>If you are signed in, the question is stored with your email
-    address.</strong> We do this so the village can see what its published documents are failing to
-    answer — questions that return nothing are the most useful signal the tool produces. Please do
-    not put personal or sensitive details in a question; it is not the right place for them.</p>
-  <p>Your question, together with passages retrieved from that municipality’s <em>public</em>
-    documents, is sent to <strong>Anthropic</strong> to compose the answer. Nothing about your Google
-    account is sent with it.</p>
+  <h3>If you asked a question in an “Ask &lt;Village&gt;” tool</h3>
+  <p>The Ask tools were retired in December 2026 and no longer take questions. For questions asked
+    before then, we stored <strong>the text of the question</strong>, how many passages it matched,
+    how long it took, a random visitor identifier held in your browser, and, if you arrived through
+    a tracked invitation link, which link. <strong>If you were signed in, the question was stored
+    with your email address.</strong> We kept these so the village could see what its published
+    documents were failing to answer.</p>
+  <p>Each question, together with passages retrieved from that municipality’s <em>public</em>
+    documents, was sent to <strong>Anthropic</strong> to compose the answer. Nothing about your Google
+    account was sent with it.</p>
 
-  <h3>If you use a cost estimating tool</h3>
-  <p>These are open to anyone and need no sign-in. We store the details you enter about the project —
-    location, project type, size, scope description — and the estimate produced, so the tool can show
-    you results and so we can see how it is being used. The project description you type is sent to
-    Anthropic to produce the estimate.</p>
-  <p>If you choose to have a report emailed to you, or you use a contact form, we store the
-    <strong>email address and any name or organisation you provide</strong> and use them to send you
-    that report and to reply. We do not add you to a marketing list from an estimate alone.</p>
+  <h3>If you used a cost estimating tool</h3>
+  <p>The cost estimating tools were retired in December 2026. When they ran, we stored the details
+    you entered about the project (location, project type, size, scope description) and the
+    estimate produced, and the project description you typed was sent to Anthropic to produce the
+    estimate. If you had a report emailed to you, we stored the <strong>email address and any name
+    or organisation you provided</strong>.</p>
+
+  <h3>If you use our contact form</h3>
+  <p>If you use the contact form, we store the <strong>email address and any name or organisation
+    you provide</strong> and use them to reply. We do not add you to a marketing list from a contact
+    form alone.</p>
 
   <h3>If you record readings at a water plant</h3>
   <p>These tools hold operational records for a public water supply — meter readings, chemical
@@ -121,11 +125,12 @@
     to <em>change</em> a record or to record that a report was filed, not to read one.</p>
 
   <h3>Ordinary website usage</h3>
-  <p>When you use a tool we record a usage record containing a random session identifier, timestamps,
-    the page that referred you and your browser’s user-agent string. Where you arrive through a
-    tracked invitation link, we also record the IP address of that click. We use this to understand
-    whether the tools are working and being used. We do not use Google Analytics, advertising
-    pixels, or any cross-site tracking.</p>
+  <p>When the retired cost estimating and Ask tools were in use, we recorded a usage record
+    containing a random session identifier, timestamps, the page that referred you and your
+    browser’s user-agent string. Where you arrived through a tracked invitation link, we also
+    recorded the IP address of that click. We used this to understand whether the tools were
+    working and being used. We do not use Google Analytics, advertising pixels, or any cross-site
+    tracking.</p>
 
   <h2>Who else processes it</h2>
   <p>We keep this list short on purpose. These providers process data on our behalf, under their own
@@ -136,7 +141,7 @@
     <tbody>
       <tr><td><strong>Vercel</strong></td><td>Hosts the site and runs the code</td></tr>
       <tr><td><strong>Supabase</strong></td><td>The database and file storage behind the tools</td></tr>
-      <tr><td><strong>Anthropic</strong></td><td>Generates answers and estimates from the text sent to it</td></tr>
+      <tr><td><strong>Anthropic</strong></td><td>Generated answers and estimates from the text sent to it, for the tools retired in December 2026</td></tr>
       <tr><td><strong>Google</strong></td><td>Sign-in, and hosting of some municipalities’ own public documents</td></tr>
       <tr><td><strong>Resend</strong></td><td>Sends the emails we send you</td></tr>
     </tbody>
@@ -146,10 +151,10 @@
     are legally required to, or where a municipality is entitled to its own records.</p>
 
   <h2>Municipal documents are public records</h2>
-  <p>The ordinances, minutes, agendas and similar documents that these tools search are documents the
-    municipality has already published. Answers are drawn from those documents and link back to
-    them. They are working tools, not legal advice and not an official statement by the
-    municipality — check anything that matters against the source document.</p>
+  <p>The ordinances, minutes, agendas and similar documents that the retired Ask tools searched are
+    documents the municipality had already published. Answers were drawn from those documents and
+    linked back to them. They were working tools, not legal advice and not an official statement by
+    the municipality.</p>
 
   <h2>How long we keep things</h2>
   <ul>

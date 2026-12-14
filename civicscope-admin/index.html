@@ -470,9 +470,9 @@
         <div class="sub">unique</div>
       </div>
       <div class="stat-cell">
-        <div class="label">Ask Pages</div>
+        <div class="label">Active Villages</div>
         <div class="value" id="stat-muni">—</div>
-        <div class="sub" id="stat-muni-sub">municipal documents</div>
+        <div class="sub" id="stat-muni-sub">village records</div>
       </div>
       <div class="stat-cell">
         <div class="label">Water Supplies</div>
@@ -481,41 +481,16 @@
       </div>
     </div>
 
-    <div class="section-label">QA Test Harness</div>
-    <div style="font-size:11px;color:var(--muted);margin:-8px 0 14px;line-height:1.5;">
-      Opens the live tool in a new tab, pre-filled with a realistic sample. <b>Run sample</b> shows the result UI; <b>Send test lead</b> also fires a <b>real</b> report email to keith@anchoradvisorsnorth.com plus a lead notification. QA runs are never logged to analytics.
-    </div>
-    <div class="product-grid">
-      <div class="product-card">
-        <div class="card-top"><div><div class="card-name">Municipal (Free)</div><div class="card-tier">DPW 3-bay garage · La Porte</div></div></div>
-        <div style="display:flex;gap:8px;margin-top:14px;">
-          <button class="btn-smoke" onclick="window.open('https://app.civicscope.io/civicscope?qa=garage&autorun=1','_blank')">▶ Run sample</button>
-          <button class="btn-smoke" onclick="window.open('https://app.civicscope.io/civicscope?qa=garage&autorun=1&lead=1','_blank')">✉ Send test lead</button>
-        </div>
-      </div>
-      <div class="product-card">
-        <div class="card-top"><div><div class="card-name">Schools</div><div class="card-tier">HVAC + roof reno · PHM</div></div></div>
-        <div style="display:flex;gap:8px;margin-top:14px;">
-          <button class="btn-smoke" onclick="window.open('https://app.civicscope.io/schools?qa=hvac&autorun=1','_blank')">▶ Run sample</button>
-          <button class="btn-smoke" onclick="window.open('https://app.civicscope.io/schools?qa=hvac&autorun=1&lead=1','_blank')">✉ Send test lead</button>
-        </div>
-      </div>
-      <div class="product-card">
-        <div class="card-top"><div><div class="card-name">Infrastructure</div><div class="card-tier">Water main replacement · Bristol</div></div></div>
-        <div style="display:flex;gap:8px;margin-top:14px;">
-          <button class="btn-smoke" onclick="window.open('https://app.civicscope.io/infrastructure?qa=watermain&autorun=1','_blank')">▶ Run sample</button>
-          <button class="btn-smoke" onclick="window.open('https://app.civicscope.io/infrastructure?qa=watermain&autorun=1&lead=1','_blank')">✉ Send test lead</button>
-        </div>
-      </div>
-    </div>
-
-    <div class="section-label">Product Status</div>
+    <!-- 2026-12-13: the "QA Test Harness" block (Run sample / Send test lead) and every Smoke Test
+         button, live ping and ↗ Open link below were removed. The cost tools they exercised were
+         retired by 301 redirect to the front page, so a ping or a sample run now lands on the home
+         page and reports "live" or "passed" falsely. The run and lead history stays visible. -->
+    <div class="section-label">Retired cost tools (history only)</div>
     <div class="product-grid">
 
       <div class="product-card free">
         <div class="card-top">
-          <div><div class="card-name">CivicScope Free</div><div class="card-tier">app.civicscope.io/civicscope</div></div>
-          <div class="status-pill"><div class="dot checking" id="dot-free"></div><span id="status-free" style="color:var(--muted)">checking</span></div>
+          <div><div class="card-name">CivicScope Free</div><div class="card-tier">retired 2026-12-13</div></div>
         </div>
         <div class="card-meta">
           <div class="meta-item"><div class="mlabel">Version</div><div class="mval">v2.2.0</div></div>
@@ -528,16 +503,11 @@
           <div class="clr-project loading" id="last-free">Loading…</div>
           <div class="clr-time" id="time-free">—</div>
         </div>
-        <div class="card-actions">
-          <button class="btn-smoke" onclick="smokeTest('free','https://app.civicscope.io/civicscope')">▶ Smoke Test</button>
-          <a class="btn-open" href="https://app.civicscope.io/civicscope" target="_blank">↗ Open</a>
-        </div>
       </div>
 
       <div class="product-card schools">
         <div class="card-top">
-          <div><div class="card-name">CivicScope for Schools</div><div class="card-tier">app.civicscope.io/schools</div></div>
-          <div class="status-pill"><div class="dot checking" id="dot-schools"></div><span id="status-schools" style="color:var(--muted)">checking</span></div>
+          <div><div class="card-name">CivicScope for Schools</div><div class="card-tier">retired 2026-12-13</div></div>
         </div>
         <div class="card-meta">
           <div class="meta-item"><div class="mlabel">Version</div><div class="mval">v1.0.0-schools</div></div>
@@ -550,16 +520,11 @@
           <div class="clr-project loading" id="last-schools">Loading…</div>
           <div class="clr-time" id="time-schools">—</div>
         </div>
-        <div class="card-actions">
-          <button class="btn-smoke" onclick="smokeTest('schools','https://app.civicscope.io/schools')">▶ Smoke Test</button>
-          <a class="btn-open" href="https://app.civicscope.io/schools" target="_blank">↗ Open</a>
-        </div>
       </div>
 
       <div class="product-card pro">
         <div class="card-top">
-          <div><div class="card-name">CivicScope Pro <span style="font-size:9px;color:var(--muted);">(shelved)</span></div><div class="card-tier">Depth folded into free tools · accounts/history roadmap</div></div>
-          <div class="status-pill"><div class="dot checking" id="dot-pro"></div><span id="status-pro" style="color:var(--muted)">checking</span></div>
+          <div><div class="card-name">CivicScope Pro</div><div class="card-tier">retired 2026-12-13</div></div>
         </div>
         <div class="card-meta">
           <div class="meta-item"><div class="mlabel">Version</div><div class="mval">v2.10.0</div></div>
@@ -571,10 +536,6 @@
           <div class="clr-label">Last Run</div>
           <div class="clr-project loading" id="last-pro">Loading…</div>
           <div class="clr-time" id="time-pro">—</div>
-        </div>
-        <div class="card-actions">
-          <button class="btn-smoke" onclick="smokeTest('pro','https://app.civicscope.io/civicscope-pro')">▶ Smoke Test</button>
-          <a class="btn-open" href="https://app.civicscope.io/civicscope-pro" target="_blank">↗ Open</a>
         </div>
       </div>
 
@@ -602,7 +563,7 @@
   <!-- ══ ASK TAB — the municipal tenant registry (muni_tenants) ══════════════════════════════ -->
   <div class="panel" id="panel-ask">
     <div class="stat-bar">
-      <div class="stat-cell"><div class="label">Live Ask Pages</div><div class="value" id="ask-stat-live">—</div><div class="sub" id="ask-stat-live-sub">published</div></div>
+      <div class="stat-cell"><div class="label">Active Villages</div><div class="value" id="ask-stat-live">—</div><div class="sub" id="ask-stat-live-sub">active records</div></div>
       <div class="stat-cell"><div class="label">Corpora</div><div class="value" id="ask-stat-tenants">—</div><div class="sub">incl. unpublished + research</div></div>
       <div class="stat-cell"><div class="label">Documents</div><div class="value" id="ask-stat-docs">—</div><div class="sub">across every corpus</div></div>
       <div class="stat-cell"><div class="label">Questions (30d)</div><div class="value" id="ask-stat-q">—</div><div class="sub">real readers</div></div>
@@ -618,11 +579,12 @@
           <div id="muni-list"><div class="empty-state" style="padding:16px">Loading…</div></div>
         </div>
         <div class="note">
-          <b>active = false is not a draft — it is enforced server-side.</b> <code>api/muni-ask.js</code>
-          refuses an inactive tenant on every request, because the page is cached in browsers that are
-          already open. The <code>sd-*</code> rows are BoardDocs school-policy research corpora and are
-          deliberately never published. Going live also needs a literal rewrite in
-          <code>vercel.json</code> — a row alone does not create the route.
+          <b>Ask was retired on 2026-12-13.</b> No municipality is answered any more:
+          <code>/&lt;slug&gt;/ask</code> addresses redirect and the question service answers 410.
+          The rows stay because the village page and Well Testing read them. <b>Keep
+          <code>active</code> on for a village with a water supply:</b> the Well Testing town admin
+          page looks the village up by an active row when it adds people. The <code>sd-*</code> rows
+          are BoardDocs school-policy research corpora and stay inactive.
         </div>
       </div>
 
@@ -709,10 +671,10 @@
     <div class="note" style="margin-bottom:24px">
       A <b>visitor</b> is a browser, not a person — the same person on a phone and a laptop is two,
       and a shared office machine is one. Nothing here is an IP address and nothing resolves to a
-      resident. <b>Tag a link you hand out</b> — <code>/bristol/ask?via=mike</code> — and that
-      browser stays attributed from then on; that is the only way this tells you a name, and it
-      tells you one because <i>you</i> labelled the link, not because the tool worked out who they
-      were. Rows asked before 2026-08-26 have no visitor at all and are counted separately as
+      resident. A <b>tagged link</b> (an Ask link that carried <code>?via=mike</code>, before Ask
+      was retired on 2026-12-13) kept that browser attributed from then on; that is the only way
+      this tells you a name, and it tells you one because <i>you</i> labelled the link, not because
+      the tool worked out who they were. Rows asked before 2026-08-26 have no visitor at all and are counted separately as
       <b>unattributed</b>, never merged into one busy anonymous person.
     </div>
 
@@ -724,7 +686,9 @@
   <div class="panel" id="panel-water">
     <div class="controls">
       <select id="water-supply" onchange="loadWater()"></select>
-      <a class="btn-open" href="https://app.civicscope.io/water" target="_blank">↗ Crew tablet</a>
+      <!-- 2026-12-13 (Codex WT-3): the crew tablet link names its town. Bare /water reopens whichever
+           town this browser last used, and the owner's browser is the one that opens several towns. -->
+      <a class="btn-open" href="https://app.civicscope.io/water?wssn=01310" target="_blank">↗ Centreville crew tablet</a>
       <a class="btn-open" href="https://civicscope.io/water/review" target="_blank">↗ OIC review</a>
       <a class="btn-open" id="water-townadmin-link" href="https://www.civicscope.io/water/admin" target="_blank">↗ Town admin page</a>
       <button class="btn" onclick="loadWater()">↺ Reload</button>
@@ -820,15 +784,6 @@
 
 </div><!-- /app -->
 
-<!-- SMOKE MODAL -->
-<div id="smoke-modal">
-  <div class="modal-box">
-    <div class="modal-title" id="modal-title">// SMOKE TEST</div>
-    <div id="modal-tests"></div>
-    <button class="modal-close" onclick="closeModal()">✕ Close</button>
-  </div>
-</div>
-
 <script>
 // ── CONFIG ───────────────────────────────────────────────────────
 // Service-role key removed — ALL data access (reads AND writes) goes
@@ -900,7 +855,7 @@ async function sbWrite(table, body, id = null) {
 // ── LOAD ALL ─────────────────────────────────────────────────────
 async function loadAll() {
   document.getElementById('last-refresh').textContent = 'refreshed ' + new Date().toLocaleTimeString();
-  await Promise.allSettled([loadStats(), loadProductData(), loadFeed('overview'), loadFeed('activity'), loadLeads(), pingAll(),
+  await Promise.allSettled([loadStats(), loadProductData(), loadFeed('overview'), loadFeed('activity'), loadLeads(),
     // Only the Ask / Usage / Water tabs that have actually been opened. Refreshing a tab nobody
     // has looked at would put an 8-query water read and a 4,000-row aggregation on every ↺.
     askState.loaded ? loadAsk() : null,
@@ -930,7 +885,7 @@ async function loadStats() {
     document.getElementById('stat-sessions').textContent = sessions.length;
     document.getElementById('stat-muni').textContent = muni.length;
     document.getElementById('stat-muni-sub').textContent =
-      muni.map(t => '/' + t.slug).join(' · ') || 'none published';
+      muni.map(t => '/' + t.slug).join(' · ') || 'none active';
     document.getElementById('stat-water').textContent = water.length;
     document.getElementById('stat-water-sub').textContent =
       water.map(w => 'WSSN ' + w.wssn).join(' · ') || 'none live';
@@ -1014,64 +969,9 @@ async function loadLeads() {
   } catch(e) { document.getElementById('leads-list').innerHTML = '<div class="empty-state" style="color:var(--danger)">Error loading.</div>'; }
 }
 
-// ── PING ─────────────────────────────────────────────────────────
-async function pingAll() {
-  [['free','https://app.civicscope.io/civicscope'],
-   ['schools','https://app.civicscope.io/schools'],
-   ['pro','https://app.civicscope.io/civicscope-pro'],
-  ].forEach(([k,u]) => pingProduct(k,u));
-}
-async function pingProduct(key, url) {
-  const dot = document.getElementById(`dot-${key}`);
-  const lbl = document.getElementById(`status-${key}`);
-  try {
-    const t = Date.now();
-    await fetch(url, { method: 'HEAD', mode: 'no-cors', cache: 'no-cache' });
-    dot.className = 'dot live';
-    lbl.textContent = `live · ${Date.now()-t}ms`;
-    lbl.style.color = 'var(--green)';
-  } catch(e) {
-    dot.className = 'dot error';
-    lbl.textContent = 'unreachable';
-    lbl.style.color = 'var(--danger)';
-  }
-}
-
-// ── SMOKE TEST ────────────────────────────────────────────────────
-const PRODUCTS = {
-  'free':    { label: 'Free',        product_prefix: 'free' },
-  'schools': { label: 'Schools',     product_prefix: 'schools' },
-  'pro':     { label: 'Pro',         product_prefix: 'pro' },
-};
-async function smokeTest(key, url) {
-  const btn = event.target;
-  btn.classList.add('running'); btn.textContent = '⏳ Running…';
-  const modal = document.getElementById('smoke-modal');
-  document.getElementById('modal-title').textContent = `// SMOKE TEST — ${PRODUCTS[key].label.toUpperCase()}`;
-  document.getElementById('modal-tests').innerHTML = '';
-  modal.classList.add('open');
-  const checks = [
-    { label: 'Page reachable', fn: () => fetch(url, { method:'HEAD', mode:'no-cors' }).then(() => 'reachable') },
-    { label: 'Supabase REST reachable', fn: async () => { await sbRead('tool_runs?select=id&limit=1'); return 'connected'; }},
-    { label: 'Recent runs in DB', fn: async () => { const rows = await sbRead(`tool_runs?select=id&product=eq.${PRODUCTS[key].product_prefix}&order=created_at.desc&limit=1`); if(!rows.length) throw new Error('no runs'); return `found`; }},
-  ];
-  let allPass = true;
-  for (const c of checks) {
-    const line = document.createElement('div'); line.className = 'test-line';
-    line.innerHTML = `<div class="test-icon"><span class="spin">◌</span></div><div class="test-label">${c.label}</div><div class="test-result">running…</div>`;
-    document.getElementById('modal-tests').appendChild(line);
-    const icon = line.querySelector('.test-icon'), res = line.querySelector('.test-result');
-    try {
-      const result = await c.fn();
-      if (result === 'skip') { icon.textContent = '—'; res.textContent = 'skipped'; }
-      else { icon.textContent = '✓'; res.textContent = result||'pass'; res.classList.add('pass'); }
-    } catch(e) { allPass = false; icon.textContent = '✗'; res.textContent = e.message||'fail'; res.classList.add('fail'); }
-  }
-  btn.classList.remove('running'); btn.classList.add(allPass ? 'pass':'fail');
-  btn.textContent = allPass ? '✓ Passed' : '✗ Failed';
-  setTimeout(() => { btn.classList.remove('pass','fail'); btn.textContent = '▶ Smoke Test'; }, 5000);
-}
-function closeModal() { document.getElementById('smoke-modal').classList.remove('open'); }
+// ── PING / SMOKE TEST: removed 2026-12-13 ───────────────────────────
+// They probed the retired cost tools, whose addresses now 301 to the front page, so they could
+// only report a false "live" or "passed". The modal and buttons that used them went with them.
 
 // ── HELPERS ───────────────────────────────────────────────────────
 function timeAgo(iso) {
@@ -1198,7 +1098,7 @@ async function loadAsk() {
     const live = tenants.filter(t => t.active);
     document.getElementById('ask-stat-live').textContent = live.length;
     document.getElementById('ask-stat-live-sub').textContent =
-      live.map(t => '/' + t.slug).join(' · ') || 'none published';
+      live.map(t => '/' + t.slug).join(' · ') || 'none active';
     document.getElementById('ask-stat-tenants').textContent = tenants.length;
     document.getElementById('ask-stat-docs').textContent =
       tenants.reduce((n, t) => n + (t.doc_count || 0), 0).toLocaleString();
@@ -1281,9 +1181,9 @@ function muniFormHtml(t, isNew) {
       <div class="hint">Set it and the hub renders the Well Testing card. That is the whole of "product #2".</div>
     </div>
     <div class="f">
-      <label>Published</label>
-      <label class="chk" style="margin-top:6px"><input type="checkbox" id="m-active" ${t.active ? 'checked' : ''}> serve /${esc(t.slug || 'slug')}/ask</label>
-      <div class="hint">Enforced server-side in api/muni-ask.js. Still needs a literal rewrite in vercel.json.</div>
+      <label>Active</label>
+      <label class="chk" style="margin-top:6px"><input type="checkbox" id="m-active" ${t.active ? 'checked' : ''}> active village record</label>
+      <div class="hint">Keep this on for a village with a water supply: Well Testing's town admin page needs it. Ask is retired, so this no longer publishes anything.</div>
     </div>
 
     <div class="f ro"><label>Sign-in provider</label><input type="text" value="${esc(t.auth_provider || '')}" disabled>
@@ -1305,8 +1205,7 @@ function muniFormHtml(t, isNew) {
   <div class="btn-row">
     <button class="btn primary" onclick="saveMuni(${isNew})">${isNew ? 'Create' : 'Save'}</button>
     ${isNew ? '<button class="btn" onclick="askState.creating=false;selectMuni(askState.tenants[0]?.slug)">Cancel</button>'
-      : `<a class="btn-open" href="https://civicscope.io/${esc(t.slug)}/ask" target="_blank">↗ Ask page</a>
-         <a class="btn-open" href="https://civicscope.io/${esc(t.slug)}" target="_blank">↗ Hub</a>`}
+      : `<a class="btn-open" href="https://civicscope.io/${esc(t.slug)}" target="_blank">↗ Hub</a>`}
   </div>`;
 }
 
