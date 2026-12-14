@@ -1,6 +1,15 @@
 <!DOCTYPE html>
 <!--
-  civicscope-water/admin.html — WELL TESTING, town settings.  v1.0.0-townadmin
+  civicscope-water/admin.html — WELL TESTING, town settings.  v1.1.1-townadmin
+
+  v1.1.1 (2026-12-13, Codex WT-3) — every town's crew tablet address carries its own number,
+  Centreville's included (`/water?wssn=01310`). Bare /water opens whichever town the tablet last
+  used, so it is no longer the address this page gives anyone. A bare /water bookmark still works.
+
+  v1.1.0 (2026-12-13) — the "Managed by CivicScope" card lists the town's own three addresses (crew
+  tablet, office review, town settings) as read-only text. The tablet address is bare /water for
+  the default supply (01310), as it is today, and carries ?wssn= for any other town. Nothing else
+  on the page changed.
 
   The page a town's own admin (a village office person) uses to manage a few settings for THEIR
   town only: the details printed on the monthly report, the PIN at the well, the crew on the
@@ -437,12 +446,31 @@ function draw() {
   <section class="card" id="secManaged">
     <h2>Managed by CivicScope</h2>
     <p class="muted" style="margin:0">Wells, chemical strengths and maximum doses, sampling sites, the report form and making a town live are set up by CivicScope. To change one, email <a href="mailto:info@civicscope.io">info@civicscope.io</a>.</p>
+    ${addressesHtml()}
   </section>`;
   $('sections').hidden = false;
 
   for (const f of FLASH) setMsg(f.id, f.text, f.kind);
   FLASH = [];
   wire();
+}
+
+/* v1.1.0 — the town's own addresses, read-only text (no links: this is the list to copy onto the
+   tablet's home screen or into an email). Every town's tablet address carries its own number. v1.1.0
+   gave the default supply (01310) the bare /water; v1.1.1 (WT-3) does not, because bare /water
+   reopens whichever town the tablet last used, which shows another town's wells after one visit. */
+function addressesHtml() {
+  const host = location.host;
+  const n = encodeURIComponent(WSSN);
+  const rows = [
+    // v1.1.1 (WT-3): the number always, the default supply too — bare /water reopens the last town used
+    ['Crew tablet (no sign-in)', `${host}/water?wssn=${n}`],
+    ['Office review', `${host}/water/review?wssn=${n}`],
+    ['Town settings', `${host}/water/admin?wssn=${n}`],
+  ];
+  return `<p class="muted" style="margin:12px 0 4px">This town's addresses:</p>
+    <ul class="muted" id="townAddresses" style="margin:0;padding-left:20px;overflow-wrap:anywhere">${
+      rows.map(([k, v]) => `<li>${esc(k)}: <b>${esc(v)}</b></li>`).join('')}</ul>`;
 }
 
 function setMsg(id, text, kind) {

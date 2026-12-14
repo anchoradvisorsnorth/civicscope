@@ -1,6 +1,32 @@
 <!DOCTYPE html>
 <!--
-  civicscope-water — the tablet that replaces the clipboard at a water plant.  v1.6.0-water
+  civicscope-water — the tablet that replaces the clipboard at a water plant.  v1.7.0-water
+
+  v1.7.0 (2026-12-14, Codex WT-1, WT-1a, WT-1b): unsent records are stored ONE PER STORAGE ENTRY, per
+  water system, in a namespace the released page (v1.6.0) does not read:
+    cs-water-v2:q:<wssn>:<id>     a record waiting to send          (one setItem to add it)
+    cs-water-v2:rej:<wssn>:<id>   a record the server refused, with its reason (could not be sent)
+    cs-water-v2:profile:<wssn>    that water system's saved plant profile, with its age and date
+    cs-water-v2:last              the water system last opened here (a bare /water opens it)
+    cs-water-v2:moved:<id>        a mark that a record found in cs-water-v1 was carried over
+    cs-water-v2:lease:<wssn>      only on a browser with no Web Locks: who is sending right now
+  Nothing writes the whole state any more. Sending a record removes only that record's entry; a
+  refusal writes the could-not-send entry FIRST and then removes the waiting one, and a record found
+  in both is treated as refused (never sent again). A profile refresh writes only the profile. Every
+  list is read from storage when it is needed and again before each send, so a record another tab
+  already sent or moved is not sent again; a `storage` event from another tab repaints the bar and
+  the wells. One flush at a time per water system ACROSS tabs (Web Locks; where the browser has
+  none, a short lease in storage — see withTownLock). A page reads and sends only its own water
+  system's entries; the bar still names any other water system this tablet holds records for.
+  The released key cs-water-v1 is read on EVERY start: each record in it is written to the new
+  entries under the number it was captured for (its own if it carries one, else the number saved
+  there, else 01310), and only then taken out of cs-water-v1, which is re-read just before that
+  rewrite so a record added meanwhile is kept. cs-water-v1 then holds only the open water system's
+  number and profile, so a page rolled back to v1.6.0 opens the right town with an empty queue. No
+  record is ever put back into it. A tablet that only ever opens one water system sends the same
+  requests and sees the same screens as v1.6.0. Storage full: v1.6.0 threw and said nothing; here a
+  record that cannot be saved is held by the open page, retried into storage, and the bar says so.
+  The offline page is one canonical copy (sw.js, cache water-v2).
 
   v1.6.0 (2026-11-17, new-town build B): PIN at the well is a per-town setting
   (`profile.supply.require_pin`, default off). OFF: nothing here changes — no PIN field, no `pin`
@@ -267,8 +293,11 @@
 import { derive } from '/civicscope-water/derive.js';
 
 const API = '/api/water-ops';
+/* LS is the released page's single key. It is read to carry records over and kept in step for a
+   rollback, and is never given a record. NS is this page's own namespace (v1.7.0). */
 const LS  = 'cs-water-v1';
-const S   = { wssn:'', code:'', profile:null, op:null, tab:'round', queue:[] };
+const NS  = 'cs-water-v2:';
+const S   = { wssn:'', code:'', profile:null, op:null, tab:'round' };
 
 const $  = (id) => document.getElementById(id);
 const el = (h) => { const d=document.createElement('div'); d.innerHTML=h.trim(); return d.firstElementChild; };
@@ -370,10 +399,229 @@ function pinReady(retry){
    was cached for offline use but the profile was not, so a tab killed and reopened in a well
    house with no signal loaded an app with no wells and no names to pick. Its age is kept with it
    and shown when it is what the app is running on. The OPERATOR is still never persisted. */
-function save(){ localStorage.setItem(LS, JSON.stringify({wssn:S.wssn,queue:S.queue,rejected:S.rejected||[],profile:S.profile||null,profileAt:S.profileAt||null,profileDate:S.profileDate||null})); }
+/* v1.7.0 (2026-12-14, Codex WT-1a): ONE STORAGE ENTRY PER RECORD, NEVER A WHOLE-STATE WRITE.
+   The released page read its one key once and every save() wrote the whole state — queue, rejected
+   and profile — from that tab's memory, even for a profile refresh. A second tab (another town, or
+   the same one) therefore wrote its own old copy over a record the first tab had saved and reported
+   as held. Here every record has its own key and every list is read from storage when it is
+   needed; no code path writes an entry for a record it is not processing, and nothing deletes an
+   entry it did not itself send or move. The keys are listed in the header note. */
+const K = {
+  q:       (w, id) => `${NS}q:${w}:${id}`,
+  rej:     (w, id) => `${NS}rej:${w}:${id}`,
+  profile: (w) => `${NS}profile:${w}`,
+  moved:   (id) => `${NS}moved:${id}`,
+  lease:   (w) => `${NS}lease:${w}`,
+  last:    NS + 'last',
+};
+const ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
+// the three things this page ever queues; anything else found in storage is never sent
+const ACTIONS = new Set(['submit_reading', 'submit_dist', 'submit_bacti']);
+/* Storage never throws into the page: blocked or full storage reads as "nothing there" and a write
+   reports false, so the caller decides what to do with a record it could not save. */
+const lsGet  = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+const lsSet  = (k, v) => { try { localStorage.setItem(k, v); return true; } catch { return false; } };
+const lsDel  = (k) => { try { localStorage.removeItem(k); } catch {} };
+const lsKeys = () => { const out = new Set(); try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k != null) out.add(k); } } catch {} return [...out]; };
+const parse  = (s) => { if (s == null) return undefined; try { return JSON.parse(s); } catch { return undefined; } };
+const isRec    = (it) => Boolean(it) && typeof it === 'object' && !Array.isArray(it);
+const isRecord = (it) => isRec(it) && ACTIONS.has(it.action) && isRec(it.payload);
+// capture order, as the old queue's array order was: time first, then the id
+const atOf = (r) => (Number.isFinite(r.at) ? r.at : 0);
+const byCapture = (a, b) => (atOf(a.rec) - atOf(b.rec)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+let SEQ = 0;
+const newId = () => Date.now().toString(36) + '-' + (++SEQ).toString(36).padStart(4, '0') + '-' + Math.random().toString(36).slice(2, 10);
+
+/* Storage full (v1.7.0). v1.6.0 pushed the record into memory and then save() threw: no message,
+   the record held only by the open page. Here the same record is held by the open page ON PURPOSE,
+   counted and named on the bar, retried into storage at every flush, and sent like any other. */
+const MEMQ = [];             // { id, rec } that could not be written to storage
+const MEMREJ = new Map();    // id -> { rec, memOnly } refused, whose could-not-send entry could not be written
+
+/* Every entry of one kind ('q' or 'rej') for one water system. An entry is used only when its key is
+   well formed, it parses, it names the same water system as its key and (to be sent) it is a record
+   this page could have queued. Anything else is damaged: never sent, never counted, never deleted. */
+function entries(kind, w){
+  const pre = `${NS}${kind}:${w}:`;
+  const out = [];
+  for (const k of lsKeys()) {
+    if (!k.startsWith(pre)) continue;
+    const id = k.slice(pre.length);
+    if (!ID_RE.test(id)) continue;
+    const rec = parse(lsGet(k));
+    if (!isRec(rec) || rec.wssn !== w) continue;
+    if (kind === 'q' && !isRecord(rec)) continue;
+    out.push({ id, key: k, rec });
+  }
+  return out;
+}
+const hasRej = (w, id) => isRec(parse(lsGet(K.rej(w, id))));
+/* This water system's records waiting to send, in capture order, read from storage NOW. A record
+   that also has a could-not-send entry was refused and then the page stopped before it removed the
+   waiting copy: the refusal stands, and the waiting copy is removed rather than sent again. */
+function myQueue(){
+  const w = S.wssn;
+  const list = entries('q', w).filter((e) => {
+    if (MEMREJ.has(e.id)) return false;
+    if (hasRej(w, e.id)) { lsDel(e.key); return false; }
+    return true;
+  });
+  // a record the released page left in cs-water-v1 that storage had no room to carry: sent from there
+  for (const e of stranded('q')) if (e.rec.wssn === w && !MEMREJ.has(e.id) && !list.some((x) => x.id === e.id)) list.push(e);
+  for (const m of MEMQ) if (!list.some((e) => e.id === m.id)) list.push({ id: m.id, key: null, rec: m.rec, mem: true });
+  return list.sort(byCapture);
+}
+function myRejected(){
+  const list = entries('rej', S.wssn);
+  for (const e of stranded('rej')) if (e.rec.wssn === S.wssn && !list.some((x) => x.id === e.id)) list.push(e);
+  for (const [id, m] of MEMREJ) if (!list.some((e) => e.id === id)) list.push({ id, key: null, rec: m.rec, mem: !m.v1 });
+  return list.sort(byCapture);
+}
+/* STRANDED RECORDS (independent check, 2026-12-14). When storage has no room to give a record from
+   cs-water-v1 its own entry, carryOver() leaves it in cs-water-v1 — its only durable copy. It is then
+   read from there, every time, exactly like an entry: counted on the bar, listed, and sent (under the
+   same per-town lock, re-read before each send) under the town it was saved for, with the same body
+   the released page sent. Its id is the same content id carryOver() would give it, so once any tab
+   does carry it, the entry and the stranded copy are one record, never two. A record is stranded
+   only while no entry under any town holds its id and it has no moved mark. It leaves cs-water-v1
+   only after the server has answered for it (sent, or refused into the could-not-send list). */
+function stranded(kind){
+  const v1 = parse(lsGet(LS));
+  if (!isRec(v1)) return [];
+  const list = kind === 'q' ? v1.queue : v1.rejected;
+  if (!Array.isArray(list) || !list.some(isRecord)) return [];
+  const saved = (typeof v1.wssn === 'string' && v1.wssn) ? v1.wssn : WSSN_DEFAULT;
+  const held = new Set();
+  for (const k of lsKeys()) if (k.startsWith(NS + 'q:') || k.startsWith(NS + 'rej:')) held.add(k.slice(k.lastIndexOf(':') + 1));
+  const out = [];
+  for (const it of list) {
+    if (!isRecord(it)) continue;
+    const id = oldId(it);
+    if (held.has(id) || out.some((e) => e.id === id) || lsGet(K.moved(id)) != null) continue;
+    const w = (typeof it.wssn === 'string' && it.wssn) ? it.wssn : saved;
+    out.push({ id, key: null, v1: true, rec: { ...it, wssn: w, id } });
+  }
+  return out;
+}
+// take one record (by its content id) out of cs-water-v1's lists; the rewrite only ever shrinks it
+function v1Remove(id){
+  const now = parse(lsGet(LS));
+  if (!isRec(now)) return;
+  const keep = (l) => (Array.isArray(l) ? l.filter((it) => !(isRecord(it) && oldId(it) === id)) : l);
+  const out = { ...now, queue: keep(now.queue), rejected: keep(now.rejected) };
+  const s = JSON.stringify(out);
+  if (s !== JSON.stringify(now)) lsSet(LS, s);
+}
+// a stranded record refused by the server: moved, inside cs-water-v1, from its queue to its rejected list
+function v1ToRejected(id, reason){
+  const now = parse(lsGet(LS));
+  if (!isRec(now) || !Array.isArray(now.queue)) return false;
+  const it = now.queue.find((x) => isRecord(x) && oldId(x) === id);
+  if (!it) return false;
+  const out = { ...now, queue: now.queue.filter((x) => x !== it), rejected: [...(Array.isArray(now.rejected) ? now.rejected : []), { ...it, reason }] };
+  return lsSet(LS, JSON.stringify(out));
+}
+
+/* ---- carrying over what the released page left (v1.7.0, Codex WT-1b) ----------------------------
+   Runs at EVERY start (and before cs-water-v1 is rewritten), never just once: it covers records the
+   released page saved before the upgrade, and records an old page still cached on this tablet saves
+   after it. Each record is written to the new entries FIRST, under the number it was captured for —
+   its own if it carries one, else the number saved in cs-water-v1 (the page that wrote the list
+   wrote that number with it), else 01310 — then marked as moved, and only then taken out of
+   cs-water-v1, re-read immediately before the rewrite so a record added to it meanwhile stays.
+   A record's id here is derived from its own content, so a page that stops between any two of these
+   writes finds the same record again on the next start and does not carry it twice; the moved mark
+   also stops an old page that still holds it in memory from bringing it back a second time. */
+function h53(str, seed){
+  let h1 = 0xdeadbeef ^ seed, h2 = 0x41c6ce57 ^ seed;
+  for (let i = 0; i < str.length; i++) { const ch = str.charCodeAt(i); h1 = Math.imul(h1 ^ ch, 2654435761); h2 = Math.imul(h2 ^ ch, 1597334677); }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}
+const oldId = (it) => { const s = JSON.stringify([it.action, it.payload, it.at === undefined ? null : it.at]); return 'm' + h53(s, 1) + h53(s, 7); };
+function carryOver(){
+  const v1 = parse(lsGet(LS));
+  if (!isRec(v1)) return;                       // nothing there, or nothing the released page could read
+  const saved = (typeof v1.wssn === 'string' && v1.wssn) ? v1.wssn : WSSN_DEFAULT;
+  // the released page's saved profile becomes that town's profile here, unless a newer one is held
+  try {
+    const p = v1.profile;
+    if (isRec(p) && isRec(p.supply) && typeof p.supply.wssn === 'string' && p.supply.wssn) {
+      const cur = parse(lsGet(K.profile(p.supply.wssn)));
+      if (!isRec(cur) || !isRec(cur.profile) || (Number(cur.profileAt) || 0) < (Number(v1.profileAt) || 0))
+        lsSet(K.profile(p.supply.wssn), JSON.stringify({ wssn: p.supply.wssn, profile: p, profileAt: v1.profileAt || null, profileDate: v1.profileDate || null }));
+    }
+  } catch {}
+  const lists = [['q', v1.queue], ['rej', v1.rejected]].filter(([, l]) => Array.isArray(l) && l.some(isRecord));
+  if (!lists.length) return;
+  // every id already held under ANY water system, so a record is never carried to a second one
+  const held = new Set();
+  for (const k of lsKeys()) if (k.startsWith(NS + 'q:') || k.startsWith(NS + 'rej:')) held.add(k.slice(k.lastIndexOf(':') + 1));
+  const handled = new Set();
+  for (const [kind, list] of lists) {
+    for (const it of list) {
+      if (!isRecord(it)) continue;              // not a record this page could send: left where it is
+      const w = (typeof it.wssn === 'string' && it.wssn) ? it.wssn : saved;
+      const id = oldId(it);
+      if (!held.has(id) && lsGet(K.moved(id)) == null) {
+        // storage full: it stays in cs-water-v1, untouched, and is tried again at the next start
+        if (!lsSet(K[kind](w, id), JSON.stringify({ ...it, wssn: w, id }))) continue;
+        held.add(id);
+      }
+      lsSet(K.moved(id), String(Date.now()));
+      handled.add(JSON.stringify(it));
+    }
+  }
+  if (!handled.size) return;
+  const now = parse(lsGet(LS));                 // re-read: an old page may have added a record since
+  if (!isRec(now)) return;
+  const keep = (l) => (Array.isArray(l) ? l.filter((it) => !handled.has(JSON.stringify(it))) : l);
+  lsSet(LS, JSON.stringify({ ...now, queue: keep(now.queue), rejected: keep(now.rejected) }));
+}
+/* cs-water-v1 follows the water system this page has open — its number and, when held, its profile —
+   so a page ever rolled back to v1.6.0 opens the right town. Its lists are kept exactly as re-read
+   (after anything in them has been carried over); a record is never written into it. */
+function syncV1(){
+  carryOver();
+  paintQueue();                                 // the bar counts what carry-over just moved (or could not)
+  const raw = lsGet(LS);
+  const now = raw == null ? {} : parse(raw);
+  if (!isRec(now)) return;                      // damaged: left exactly as it is
+  /* A record still in cs-water-v1 (storage refused its own entry, or an old page has just added it)
+     may depend on cs-water-v1's saved number for its town. While any is there, cs-water-v1 is left
+     exactly as it is, so that number never changes under it. */
+  if ([now.queue, now.rejected].some((l) => Array.isArray(l) && l.some(isRecord))) return;
+  const out = { ...now, wssn: S.wssn };
+  if (!Array.isArray(out.queue)) out.queue = out.queue === undefined ? [] : out.queue;
+  if (!Array.isArray(out.rejected)) out.rejected = out.rejected === undefined ? [] : out.rejected;
+  const p = S.profile;
+  if (isRec(p) && isRec(p.supply) && p.supply.wssn === S.wssn) {
+    out.profile = p; out.profileAt = S.profileAt || null; out.profileDate = S.profileDate || null;
+  }
+  const s = JSON.stringify(out);
+  if (s !== raw) lsSet(LS, s);
+}
+// the water system last opened here: a bare /water opens it (as v1.6.0 did with its saved number)
+function rememberTown(){ lsSet(K.last, S.wssn); syncV1(); }
+// a profile refresh writes the profile entry and nothing else of the records
+function saveProfile(){
+  lsSet(K.profile(S.wssn), JSON.stringify({ wssn: S.wssn, profile: S.profile, profileAt: S.profileAt || null, profileDate: S.profileDate || null }));
+  rememberTown();
+}
 function load(){
-  try{ Object.assign(S, JSON.parse(localStorage.getItem(LS)||'{}')); }catch{}
-  S.queue ||= [];
+  carryOver();
+  const v1 = parse(lsGet(LS));
+  /* The water system: the address, else the one last opened here, else the number the released page
+     saved, else Centreville's. Records are kept per water system, so choosing it here can never hand
+     one town's records to another. */
+  S.wssn = new URLSearchParams(location.search).get('wssn') || lsGet(K.last)
+    || (isRec(v1) && typeof v1.wssn === 'string' && v1.wssn) || WSSN_DEFAULT;
+  // this water system's own saved profile, never another's
+  const saved = parse(lsGet(K.profile(S.wssn)));
+  if (isRec(saved) && isRec(saved.profile) && isRec(saved.profile.supply) && saved.profile.supply.wssn === S.wssn) {
+    S.profile = saved.profile; S.profileAt = saved.profileAt || null; S.profileDate = saved.profileDate || null;
+  }
   // A tablet that already ran the previous build has a name in storage. Drop it on load rather
   // than trusting that nothing writes it any more - otherwise the first person to open the app
   // after this ships inherits whoever used it last, which is the exact failure being removed.
@@ -383,9 +631,15 @@ function load(){
 async function api(action, payload={}, opts={}){
   const r = await fetch(API, {
     method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({ action, wssn:S.wssn, ...payload }),
+    // opts.wssn: a queued record is sent under the supply it was captured for (v1.7.0)
+    body: JSON.stringify({ action, wssn: opts.wssn || S.wssn, ...payload }),
   });
-  const j = await r.json().catch(()=>({error:'bad response'}));
+  const parsed = await r.json().then((v)=>({ v }), ()=>null);
+  /* v1.7.0: a 2xx that is not the server's JSON (a wifi sign-in page, a proxy) is NOT an answer.
+     It is treated like no signal (no status), so a held record stays held and is never dropped as
+     "sent", and a typed reading is held rather than taken as saved. */
+  if(!parsed && r.ok) throw new Error('no answer from the server');
+  const j = parsed ? parsed.v : {error:'bad response'};
   if(!r.ok && !opts.raw) throw Object.assign(new Error(j.error||('http '+r.status)), {payload:j, status:r.status});
   return j;
 }
@@ -393,27 +647,83 @@ async function api(action, payload={}, opts={}){
 // ---- offline queue --------------------------------------------------------------------------
 // A submit that cannot reach the server is HELD, never dropped and never silently "sent". The bar
 // at the bottom is the honest count of what is still on this tablet only.
-function enqueue(action, payload){ S.queue.push({action,payload,at:Date.now()}); save(); paintQueue(); }
+/* v1.7.0: the record is written as its own entry, stamped with the water system it was captured
+   for — one setItem. Returns false when storage refused it (it is then held by this page). */
+function enqueue(action, payload){
+  const id = newId();
+  const rec = { action, payload, at: Date.now(), wssn: S.wssn, id };
+  const kept = lsSet(K.q(S.wssn, id), JSON.stringify(rec));
+  if (!kept) MEMQ.push({ id, rec });
+  rememberTown();
+  paintQueue();
+  return kept;
+}
+const MEM_MSG = 'No signal, and this tablet\'s storage is full — this record is held only while this page stays open. Keep it open until it sends.';
 function paintQueue(){
   const bar = $('queueBar');
-  const rej = (S.rejected||[]).length;
-  if(!S.queue.length && !rej){ bar.classList.add('hide'); return; }
+  const queue = myQueue();
+  const rej = myRejected().length;
+  // records this tablet holds for ANOTHER water system: never sent from here, never hidden either
+  const others = otherSystems();
+  if(!queue.length && !rej && !others.length){ bar.classList.add('hide'); return; }
   bar.classList.remove('hide');
   const parts = [];
   // records held for a PIN this visit does not have (PIN at the well on): named by whose PIN it is
-  const waits = pinWaits();
+  const waits = pinWaits(queue);
   const held = waits.reduce((a, w) => a + w.count, 0);
-  const sendable = S.queue.length - held;
+  const sendable = queue.length - held;
   if(sendable) parts.push(`${sendable} record${sendable>1?'s':''} waiting to send — tap to retry`);
   for(const w of waits) parts.push(`${w.count} record${w.count>1?'s':''} waiting for ${w.initials}'s PIN — tap to enter it`);
   // the reason varies (already on file, a refused value, a future date) — the tap shows each one's own
   if(rej) parts.push(`⚠ ${rej} could not be sent. Tap to see why.`);
+  // storage full: what only this open page holds, said plainly (v1.7.0)
+  const memOnly = MEMQ.length + [...MEMREJ.values()].filter((m) => m.memOnly).length;
+  if(memOnly) parts.push(`⚠ ${memOnly} record${memOnly>1?'s are':' is'} held only on this open screen — this tablet's storage is full. Keep this page open.`);
+  for(const o of others) parts.push(otherLine(o));
+  // textContent, never innerHTML: a recorded number is text from storage and is shown as text
   bar.textContent = parts.join('  ·  ');
 }
-// queued records that cannot be sent until their operator's PIN is typed, grouped by operator
-function pinWaits(){
+/* Records held for OTHER water systems, by the number in each entry's key (v1.7.0), sorted by number.
+   Only entries that parse as records for that same number are counted; a record both waiting and
+   refused counts once, as refused. */
+function otherSystems(){
   const by = new Map();
-  for(const q of S.queue){
+  for(const k of lsKeys()){
+    const kind = k.startsWith(NS + 'q:') ? 'q' : k.startsWith(NS + 'rej:') ? 'rej' : null;
+    if(!kind) continue;
+    const rest = k.slice((NS + kind + ':').length);
+    const cut = rest.lastIndexOf(':'); if(cut < 0) continue;
+    const w = rest.slice(0, cut), id = rest.slice(cut + 1);
+    if(w === S.wssn || !ID_RE.test(id)) continue;
+    const rec = parse(lsGet(k));
+    if(!isRec(rec) || rec.wssn !== w) continue;
+    if(kind === 'q' && (!isRecord(rec) || hasRej(w, id))) continue;
+    const o = by.get(w) || { wssn: w, q: 0, rej: 0 };
+    o[kind]++; by.set(w, o);
+  }
+  // records still only in cs-water-v1 (no room to carry them) count for their own town too
+  for (const kind of ['q', 'rej']) for (const e of stranded(kind)) {
+    const w = e.rec.wssn; if (w === S.wssn) continue;
+    const o = by.get(w) || { wssn: w, q: 0, rej: 0 };
+    o[kind]++; by.set(w, o);
+  }
+  return [...by.values()].sort((a, b) => (a.wssn < b.wssn ? -1 : a.wssn > b.wssn ? 1 : 0));
+}
+// One plain line per other system: its number and the address to open on this tablet. The number
+// goes into the address only through encodeURIComponent.
+function otherLine(o){
+  const rec = (k) => `${k} record${k>1?'s':''}`;
+  // encodeURIComponent throws on a damaged number (a lone surrogate); the bar must still paint.
+  let enc = ''; try{ enc = encodeURIComponent(o.wssn); }catch{}
+  const addr = `${location.host}/water?wssn=${enc}`;
+  if(o.q && !o.rej) return `This tablet also holds ${rec(o.q)} for water system ${o.wssn}. ${o.q>1?'They send':'It sends'} when ${addr} is open on this tablet.`;
+  if(!o.q) return `This tablet also holds ${rec(o.rej)} for water system ${o.wssn} that could not be sent. Open ${addr} on this tablet to see why.`;
+  return `This tablet also holds ${rec(o.q)} for water system ${o.wssn}, and ${o.rej} that could not be sent. Open ${addr} on this tablet to send ${o.q>1?'them':'it'} and see why.`;
+}
+// queued records that cannot be sent until their operator's PIN is typed, grouped by operator
+function pinWaits(queue = myQueue()){
+  const by = new Map();
+  for(const { rec: q } of queue){
     const opId = q.payload && q.payload.operator_id;
     if(!needsPinFor(opId)) continue;
     const w = by.get(opId) || { opId, initials: (q.payload && q.payload.operator_initials) || 'the operator', count: 0 };
@@ -424,7 +734,7 @@ function pinWaits(){
 $('queueBar').onclick = () => {
   const w = pinWaits()[0];
   if(w){ askPin(w.opId, w.initials, `Records queued by ${w.initials} are waiting for ${w.initials}'s PIN.`, flush); return; }
-  if((S.rejected||[]).length) showRejected(); else flush();
+  if(myRejected().length) showRejected(); else flush();
 };
 
 /* ⛔ A FIELD OBSERVATION IS NEVER SILENTLY DISCARDED (Codex finding 5, 2026-09-02).
@@ -437,64 +747,180 @@ $('queueBar').onclick = () => {
    rejected list, which is the tablet's honest statement that something it captured is not in the
    record. Reconciling it is an office job — a correction needs a reason and a sign-in. */
 function showRejected(){
-  const lines = (S.rejected||[]).map(r =>
+  // v1.7.0: the open supply's records only; another system's are listed on that system's page
+  // a damaged entry with no payload or action is still listed, never a crash (v1.7.0)
+  const list = myRejected().map(({ rec: r }) => ({ ...r, payload: isRec(r.payload) ? r.payload : {}, action: String(r.action || '') }));
+  const lines = list.map(r =>
     `• ${esc(usDate(r.payload.reading_date || r.payload.sample_date || r.payload.collected_date || ''))} `
     + `${esc(r.action.replace('submit_',''))} — ${esc(r.reason)}`).join('<br>');
-  alert((S.rejected||[]).length + ' record(s) this tablet captured are NOT in the record:\n\n'
-    + (S.rejected||[]).map(r => `${usDate(r.payload.reading_date || r.payload.sample_date || '')} ${r.action.replace('submit_','')} — ${r.reason}`).join('\n')
+  alert(list.length + ' record(s) this tablet captured are NOT in the record:\n\n'
+    + list.map(r => `${usDate(r.payload.reading_date || r.payload.sample_date || '')} ${r.action.replace('submit_','')} — ${r.reason}`).join('\n')
     + '\n\nThe server already holds that day, or refused the values. Give these to the office to reconcile — do not re-enter them here.');
   void lines;
 }
-/* ⛔ ONE FLUSH AT A TIME (Codex, 2026-09-11). The online event, the 30-second timer and the bar's
-   tap could each start a flush while another was mid-flight, and two loops replaying the same
-   queued day race the server's already-recorded guard — one wins, the other files a "could not
-   be sent" for a day that was in fact sent. */
+/* Sent: only this record's entry is removed. */
+function dropQueued(e){
+  if (e.mem) { const i = MEMQ.findIndex((m) => m.id === e.id); if (i >= 0) MEMQ.splice(i, 1); return; }
+  if (e.v1) {
+    // sent from cs-water-v1: an entry another tab may have carried it into meanwhile goes too, then
+    // the record leaves cs-water-v1, then (if storage has room) the moved mark stops any later carry
+    lsDel(K.q(e.rec.wssn, e.id));
+    v1Remove(e.id);
+    lsSet(K.moved(e.id), String(Date.now()));
+    return;
+  }
+  lsDel(e.key);
+}
+/* Refused: the could-not-send entry is written FIRST, then the waiting entry is removed. A page that
+   stops between the two leaves the record in both places, and myQueue() then treats it as refused —
+   never lost, never sent again. If storage will not take the could-not-send entry, the waiting entry
+   is KEPT (it is the only durable copy) and this page holds the refusal in memory, so it is not
+   re-sent from here; reopened, the page sends it once more and is refused again. */
+function toRejected(e, reason){
+  const rec = { ...e.rec, reason };
+  if (lsSet(K.rej(rec.wssn, e.id), JSON.stringify(rec))) { dropQueued(e); return; }
+  /* a stranded record (cs-water-v1): if storage has no room for a could-not-send entry, the record is
+     moved inside cs-water-v1 from its queue to its rejected list, where it is listed from */
+  if (e.v1) {
+    lsDel(K.q(rec.wssn, e.id));
+    if (v1ToRejected(e.id, reason)) return;
+    MEMREJ.set(e.id, { rec, memOnly: false, v1: true });   // still durable as waiting in cs-water-v1
+    return;
+  }
+  MEMREJ.set(e.id, { rec, memOnly: Boolean(e.mem) });
+  if (e.mem) dropQueued(e);
+}
+// storage refused a record earlier: try again to give it a durable entry
+function persistMem(){
+  for (const m of [...MEMQ]) if (lsSet(K.q(m.rec.wssn, m.id), JSON.stringify(m.rec))) MEMQ.splice(MEMQ.indexOf(m), 1);
+  for (const [id, m] of [...MEMREJ]) if (lsSet(K.rej(m.rec.wssn, id), JSON.stringify(m.rec))) {
+    lsDel(K.q(m.rec.wssn, id)); if (m.v1) { v1Remove(id); lsSet(K.moved(id), String(Date.now())); } MEMREJ.delete(id);
+  }
+}
+
+/* ⛔ ONE FLUSH AT A TIME (Codex, 2026-09-11) — and since v1.7.0, one per water system ACROSS TABS.
+   The online event, the 30-second timer and the bar's tap could each start a flush while another was
+   mid-flight, and two loops replaying the same queued day race the server's already-recorded guard —
+   one wins, the other files a "could not be sent" for a day that was in fact sent. FLUSHING stops it
+   inside one tab. withTownLock stops it between tabs of the same water system:
+   - Web Locks (navigator.locks, every current browser on https): an exclusive lock named for the
+     water system, requested `ifAvailable` — a tab that finds another tab sending simply does not
+     send this time; the other tab sends everything, re-reading the list before each record. The
+     browser releases the lock when a tab closes or dies.
+   - No Web Locks (older browsers): a lease entry `cs-water-v2:lease:<wssn>` naming this tab, valid
+     for LEASE_MS and renewed while sending; a tab takes it only when there is none, or it has
+     expired, then waits LEASE_SETTLE_MS and checks it still holds it. localStorage has no
+     compare-and-set, so two tabs that write it within the same instant can both believe they hold
+     it; a tab that dies holding it blocks the others until it expires. When storage will not take
+     the lease at all, the flush runs unlocked rather than not at all. */
+const LEASE_MS = 60000, LEASE_SETTLE_MS = 60;
+const TAB_ID = newId();
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+async function withTownLock(w, fn){
+  if (navigator.locks && typeof navigator.locks.request === 'function') {
+    // a browser that has Web Locks but refuses the request (a restricted context) falls back to the
+    // lease below — but only if the flush did not already run under the lock
+    let ran = false;
+    try {
+      return await navigator.locks.request(`cs-water-v2:flush:${w}`, { ifAvailable: true }, async (lock) => { if (lock) { ran = true; await fn(); } });
+    } catch (e) { if (ran) throw e; }
+  }
+  const key = K.lease(w);
+  const lease = () => parse(lsGet(key));
+  const mineNow = () => { const l = lease(); return isRec(l) && l.tab === TAB_ID; };
+  const take = () => lsSet(key, JSON.stringify({ tab: TAB_ID, until: Date.now() + LEASE_MS }));
+  const l = lease();
+  if (isRec(l) && l.tab !== TAB_ID && Number(l.until) > Date.now()) return;      // another tab is sending
+  if (!take()) { await fn(); return; }                                           // storage refused the lease
+  await pause(LEASE_SETTLE_MS);
+  if (!mineNow()) return;                                                        // another tab took it at the same moment
+  const renew = setInterval(() => { if (mineNow()) take(); }, LEASE_MS / 3);
+  try { await fn(); } finally { clearInterval(renew); if (mineNow()) lsDel(key); }
+}
 let FLUSHING = false;
 async function flush(){
-  if(FLUSHING || !S.queue.length || !navigator.onLine) return;
+  // a record an old page has put in cs-water-v1 since this page started is carried before it counts
+  carryOver();
+  paintQueue();
+  // nothing of THIS water system's to send is the same as an empty queue — no request at all
+  if(FLUSHING || !myQueue().length || !navigator.onLine) return;
   FLUSHING = true;
-  try{
-  const still=[]; S.rejected = S.rejected || [];
+  try{ await withTownLock(S.wssn, flushTown); } finally { FLUSHING = false; }
+}
+async function flushTown(){
+  persistMem();
   let pinAsk = null;
-  for(const item of S.queue){
+  const tried = new Set();
+  for(;;){
+    /* RE-READ BEFORE EVERY SEND (v1.7.0). The list is taken from storage again here, so a record
+       another tab has sent or moved since the last send is not sent again, and a record queued while
+       this flush runs is sent in its turn, as the released page's loop did. */
+    const next = myQueue().find((e) => !tried.has(e.id));
+    if(!next) break;
+    tried.add(next.id);
+    const item = next.rec;
     const opId = item.payload && item.payload.operator_id;
     /* PIN at the well on, and this visit has no PIN for the person who queued it (the tab was
        reloaded, or someone else queued it): it STAYS queued and is not sent — no retry loop, never
        the rejected list. The bar says whose PIN it is waiting for. */
-    if(needsPinFor(opId)){ still.push(item); continue; }
+    if(needsPinFor(opId)) continue;
     try{
-      const r = await api(item.action, withPin(item.payload));
+      const r = await api(item.action, withPin(item.payload), { wssn: item.wssn });
       // 207: it committed, but something downstream did not. Do NOT re-queue — it is saved.
-      if(r && r.ok === false) S.rejected.push({...item, reason: r.msg || 'saved with a warning'});
+      if(r && r.ok === false) toRejected(next, r.msg || 'saved with a warning');
+      /* Sent only on a real confirmation (independent check, 2026-12-14): every success answer of
+         api/water-ops.js for submit_reading, submit_dist and submit_bacti is a 200 with ok:true.
+         Any other answer (null, {}, a proxy's JSON) is neither a confirmation nor a refusal: the
+         record stays held, exactly as with no signal, and is tried again. */
+      else if(r && r.ok === true) dropQueued(next);
     }
     catch(e){
       // refused for its PIN: not a rejected record. Kept queued, the PIN forgotten, asked again.
       if(isPinRefusal(e)){
-        PINS.delete(opId); PINWAIT.add(opId); still.push(item);
+        PINS.delete(opId); PINWAIT.add(opId);
         pinAsk = pinAsk || { opId, initials: item.payload.operator_initials, body: e.payload };
         continue;
       }
       if(e.status===422||e.status===409){
-        S.rejected.push({...item, reason: (e.payload && (e.payload.msg || (e.payload.errors||[])[0]?.msg)) || ('http '+e.status)});
+        toRejected(next, (e.payload && (e.payload.msg || (e.payload.errors||[])[0]?.msg)) || ('http '+e.status));
         continue;
       }
       /* A 403 is not a bad connection: the server is saying this record needs a signed-in person
          (a day in a month already filed with EGLE, usually). Retrying it every 30 seconds forever
          hides that from the one person who can resolve it. Held as rejected, with the reason. */
       if(e.status===403){
-        S.rejected.push({...item, reason: (e.payload && e.payload.error) || 'needs a sign-in to record — see the office'});
+        toRejected(next, (e.payload && e.payload.error) || 'needs a sign-in to record — see the office');
         continue;
       }
-      still.push(item);
+      // no answer (no signal): it stays queued, exactly where it is
     }
   }
-  S.queue = still; save(); paintQueue();
-  if(!still.length) refreshRound();
+  paintQueue();
+  if(!myQueue().length) refreshRound();
   if(pinAsk && !PIN_ASK) askPin(pinAsk.opId, pinAsk.initials, pinMsgText(pinAsk.body), flush);
-  } finally { FLUSHING = false; }
 }
 window.addEventListener('online', flush);
 setInterval(flush, 30000);
+/* Another tab changed records (or the old key): repaint the bar, and the wells when they are on
+   screen, from storage. No request is made for this; nothing here writes. */
+let REPAINT = null;
+window.addEventListener('storage', (ev) => {
+  const k = ev.key;
+  if (k !== null && k !== LS && !(k.startsWith(NS) && !k.startsWith(NS + 'lease:') && !k.startsWith(NS + 'moved:'))) return;
+  if (REPAINT) return;
+  REPAINT = setTimeout(() => {
+    REPAINT = null;
+    /* another tab may have refreshed this water system's profile after sending: take it when it is
+       newer, so a sent reading shows as recorded here too, not as "not yet" */
+    const sp = parse(lsGet(K.profile(S.wssn)));
+    if (isRec(sp) && isRec(sp.profile) && isRec(sp.profile.supply) && sp.profile.supply.wssn === S.wssn
+        && (Number(sp.profileAt) || 0) > (Number(S.profileAt) || 0)) {
+      S.profile = sp.profile; S.profileAt = sp.profileAt || null; S.profileDate = sp.profileDate || null;
+    }
+    paintQueue();
+    if (!$('app').classList.contains('hide') && !$('tabRound').classList.contains('hide')) paintTiles(false);
+  }, 50);
+});
 
 // ---- screens ---------------------------------------------------------------------------------
 /* ⛔ NO LOGIN. /water opens on the wells (Keith: "pick a well - no login"). There is no access-code
@@ -503,15 +929,19 @@ setInterval(flush, 30000);
 const WSSN_DEFAULT = '01310';
 
 async function boot(){
-  S.wssn = new URLSearchParams(location.search).get('wssn') || S.wssn || WSSN_DEFAULT;
+  // v1.7.0: the water system was chosen in load() — the address, else the one last opened here,
+  // else the number the released page saved, else 01310 — exactly the order v1.6.0 used here.
   /* Fresh profile when there is signal; the saved one when there is not (Codex finding 17). A
-     saved profile that belongs to a different supply is never used — `?wssn=` changes it. */
+     saved profile that belongs to a different supply is never used — `?wssn=` changes it. Since
+     v1.7.0 each water system has its own saved profile, so a numbered address opened with no signal
+     starts on that water system's own profile when this tablet has one. */
   let stale = null;
   try{
     let p;
     try{
       p = await api('profile', { date: today() });
-      S.profile = p; S.profileAt = Date.now(); S.profileDate = today(); save();
+      // v1.7.0: writes this water system's profile entry only — never a record
+      S.profile = p; S.profileAt = Date.now(); S.profileDate = today(); saveProfile();
     }catch(e){
       if(S.profile && S.profile.supply && S.profile.supply.wssn === S.wssn){
         p = S.profile;
@@ -616,7 +1046,7 @@ $('btnWho').onclick = async () => {
   $('scrWho').classList.add('hide'); $('app').classList.remove('hide');
   showTab(location.hash.slice(1) || 'round', { push: false });
   // records this person queued earlier were waiting for this PIN
-  if(PINS.has(id) && S.queue.length) flush();
+  if(PINS.has(id) && myQueue().length) flush();
 };
 
 // ---- screen ↔ URL -----------------------------------------------------------------------------
@@ -665,7 +1095,16 @@ window.addEventListener('hashchange', () => showTab(location.hash.slice(1), { pu
 // ---- the round --------------------------------------------------------------------------------
 async function refreshRound(){
   let fresh = false;
-  try{ S.profile = await api('profile', { date: today() }); S.profileAt = Date.now(); S.profileDate = today(); save(); fresh = true; }catch{}
+  // v1.7.0: a refresh writes this water system's profile entry only — never a record (Codex WT-1a)
+  try{ S.profile = await api('profile', { date: today() }); S.profileAt = Date.now(); S.profileDate = today(); saveProfile(); fresh = true; }catch{}
+  const p = S.profile; if(!p) return;
+  paintTiles(fresh);
+  paintSampleForms(p);
+  paintQueue();
+}
+/* The wells and the two sample tiles. Also called, with no request, when another tab changes the
+   records held on this tablet (v1.7.0). */
+function paintTiles(fresh){
   const p = S.profile; if(!p) return;
   $('roundTitle').textContent = new Date().toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric',timeZone:TZ()});
   /* "Recorded today" is only true for TODAY (R2-11). A cached profile from yesterday carries
@@ -673,7 +1112,7 @@ async function refreshRound(){
      Queued records likewise count only when they are dated today. */
   const doneIsToday = fresh || S.profileDate === today();
   const done = new Set(doneIsToday ? (p.doneToday||[]).map(d=>d.entry_point_id) : []);
-  const queued = new Set(S.queue.filter(q=>q.action==='submit_reading' && q.payload.reading_date === today()).map(q=>q.payload.entry_point_id));
+  const queued = new Set(myQueue().map((e)=>e.rec).filter(q=>q.action==='submit_reading' && q.payload && q.payload.reading_date === today()).map(q=>q.payload.entry_point_id));
   $('roundSub').textContent = `${done.size} of ${p.entryPoints.length} entry points recorded`;
   $('epTiles').innerHTML = '';
   for(const ep of p.entryPoints){
@@ -697,7 +1136,8 @@ async function refreshRound(){
     t.onclick = () => showTab(tab);
     $('epTiles').appendChild(t);
   }
-
+}
+function paintSampleForms(p){
   // distribution selectors
   const dsites = (p.sites||[]).filter(s=>s.kind==='distribution');
   $('dSite').innerHTML = dsites.map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('');
@@ -708,7 +1148,6 @@ async function refreshRound(){
   paintBactiSites();
   if(!$('bDate').value) $('bDate').value = today();
   if(!$('bLab').value) $('bLab').value = p.supply?.lab_name || '';
-  paintQueue();
 }
 
 // ---- one entry point --------------------------------------------------------------------------
@@ -973,7 +1412,7 @@ $('btnBacti').onclick = async () => {
       pinRefused(payload.operator_id, payload.operator_initials, e.payload, () => $('btnBacti').click());
     }else if(e.status===422||e.status===409){
       $('bMsg').innerHTML = `<div class="msg err">${esc((e.payload&&(e.payload.msg||(e.payload.errors||[])[0]?.msg))||e.message)}</div>`;
-    }else{ enqueue('submit_bacti', payload); $('bMsg').innerHTML='<div class="msg warn">No signal — held on this tablet.</div>'; }
+    }else{ const kept = enqueue('submit_bacti', payload); $('bMsg').innerHTML = kept ? '<div class="msg warn">No signal — held on this tablet.</div>' : `<div class="msg warn">${esc(MEM_MSG)}</div>`; }
   }
 };
 
@@ -1004,7 +1443,7 @@ $('btnDist').onclick = async () => {
       pinRefused(payload.operator_id, payload.operator_initials, e.payload, () => $('btnDist').click());
     }else if(e.status===422||e.status===409){
       $('dMsg').innerHTML = `<div class="msg err">${esc((e.payload&&(e.payload.msg||(e.payload.errors||[])[0]?.msg))||e.message)}</div>`;
-    }else{ enqueue('submit_dist', payload); $('dMsg').innerHTML='<div class="msg warn">No signal — held on this tablet.</div>'; }
+    }else{ const kept = enqueue('submit_dist', payload); $('dMsg').innerHTML = kept ? '<div class="msg warn">No signal — held on this tablet.</div>' : `<div class="msg warn">${esc(MEM_MSG)}</div>`; }
   }
 };
 

@@ -1,6 +1,23 @@
 <!DOCTYPE html>
 <!--
-  civicscope-water/review.html — WELL TESTING, the Operator-In-Charge's side.  v1.14.2-oic
+  civicscope-water/review.html — WELL TESTING, the Operator-In-Charge's side.  v1.14.5-oic
+
+  v1.14.5 (2026-12-13, Codex WT-3) — "Enter readings" carries ?wssn= for every supply, the default
+  (01310, Centreville) included. Bare /water opens whichever town the tablet last used, so after one
+  visit to another town's tablet link the bare link opened that town's wells. Nothing else changed;
+  a bare /water bookmark still works as before.
+
+  v1.14.4 (2026-12-13) — for a supply other than the default, the page no longer waits for the town
+  page lookup before it draws. It draws at once with the plain "Sign in on your town's CivicScope
+  page" wording and fills in the Sign in links when a valid answer arrives; the lookup gives up after
+  3 seconds. The default supply (01310) is unchanged: no lookup, no wait.
+
+  v1.14.3 (2026-12-13) — a second town. The "Sign in" links go to the page of the town this page is
+  showing (api/water-town.js `whoami` answers it, the same way the town admin page learns it), and
+  "Enter readings" carries ?wssn= for any supply other than the default. For the default supply
+  (01310, Centreville) nothing changes: the same /centreville sign-in link, the same bare /water
+  link and no new request. A number whose town page cannot be found gets no sign-in link at all,
+  never another town's.
 
   v1.14.2 (2026-11-18) — a "Town settings" link in the header, drawn only when api/water-town.js
   says the signed-in person is a town admin for this town (or CivicScope). It opens the town's own
@@ -270,7 +287,7 @@
   </div>
   <span class="who" id="who"></span>
   <a id="navOther" href="#" style="background:rgba(255,255,255,.12);color:#fff;font-weight:600">Monthly report →</a>
-  <a href="/water">Enter readings →</a>
+  <a id="navEnter" href="/water?wssn=01310">Enter readings →</a>
   <!-- v1.14.2: drawn only for a town admin (or CivicScope) — api/water-town.js decides, see paintWho() -->
   <a id="navTown" href="/water/admin" style="display:none">Town settings</a>
 </header>
@@ -338,8 +355,13 @@ import { normalOf, outOfFamily, DOSE_OUT_OF_FAMILY, DOSE_NORMAL_MIN_SAMPLES } fr
    by the write-path gate — the page's own inline copy never matched the API (R4-1, 2026-09-11). */
 import { readingFields, readingPayload, numericError, TEXT_FIELDS } from '/civicscope-water/editor-payload.js';
 const API = '/api/water-ops';
-const WSSN = new URLSearchParams(location.search).get('wssn') || '01310';
+/* v1.14.3: the default supply is named once. It is the crew tablet's own default (index.html
+   WSSN_DEFAULT). v1.14.5 (WT-3): "Enter readings" names the supply for EVERY town, this one
+   included — bare /water reopens whichever town the tablet last used. */
+const WSSN_DEFAULT = '01310';
+const WSSN = new URLSearchParams(location.search).get('wssn') || WSSN_DEFAULT;
 const $ = (id) => document.getElementById(id);
+$('navEnter').href = `/water?wssn=${encodeURIComponent(WSSN)}`;
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c]));
 const MN = ['','January','February','March','April','May','June','July','August','September','October','November','December'];
 /* Dates are SHOWN the American way — month/day/year (Keith, 2026-10-07: "Date format throughout app
@@ -1088,7 +1110,9 @@ function renderMonth(mo, y, m, eps) {
      control. Everything here reads without a sign-in; nothing here can be CHANGED without one. */
   const signedOutBanner = ME ? '' : `<div class="banner warn" style="margin:0 0 12px"><b>You are not signed in</b>`
     + `You can read this report, but adding bacti or distribution samples, entering a missing day and correcting a recorded day need you to be signed in. `
-    + `Sign-ins last 30 days. <a class="btn" style="margin-left:6px" href="${esc(signInHref())}">Sign in</a></div>`;
+    + (signInHref()
+      ? `Sign-ins last 30 days. <a class="btn" style="margin-left:6px" href="${esc(signInHref())}">Sign in</a></div>`
+      : `Sign-ins last 30 days. <span data-hub-signin="banner">Sign in on your town's CivicScope page.</span></div>`);
   $('ready').innerHTML = signedOutBanner + `<div style="font-size:18px"><b>The ${MN[m]} ${y} report</b> — <span data-cs="status">${status}</span></div>`
     + `<div class="chk">`
     + `${tick(!gaps.length)}<div><b>${readings.length} of ${expected}</b> well-days recorded${gaps.length ? ` — missing ${gaps.join(' · ')}${gapHint}` : ''}</div>`
@@ -1517,7 +1541,9 @@ function paintRecords(mo, y, m, eps) {
      monthly report". The well-day sheet stays on the review view. */
   const addBtn = (kind, label) => ME
     ? `<div style="margin:0 0 10px"><button class="editbtn" data-edit="${kind}" data-new="1">+ Add a ${label} sample for ${MN[m]}</button></div>`
-    : `<div class="muted" style="margin:0 0 10px"><a href="${esc(signInHref())}">Sign in</a> to add or correct a ${label} sample.</div>`;
+    : signInHref()
+      ? `<div class="muted" style="margin:0 0 10px"><a href="${esc(signInHref())}">Sign in</a> to add or correct a ${label} sample.</div>`
+      : `<div class="muted" style="margin:0 0 10px"><span data-hub-signin="add" data-label="${esc(label)}">Sign in on your town's CivicScope page to add or correct a ${label} sample.</span></div>`;
   const reportable2 = bacti.filter((b) => b.sample_kind !== 'other').length;
   $('bactiBox').innerHTML = addBtn('bacti', 'bacti')
     + (bactiTable || `<div class="note">No bacti samples recorded for ${MN[m]} ${y} yet.${reportable2 ? '' : ' EGLE expects the routine samples and the chlorine residuals taken with them.'}</div>`);
@@ -1963,9 +1989,55 @@ let ME = null;
 
 /* Sign-in lives on the village hub; `?next=` brings the person straight back to this exact page
    (2026-10-08 — Michelle's session had expired and nothing on this page said so plainly). */
-const signInHref = () => `/centreville?next=${encodeURIComponent(location.pathname + location.search)}`;
+/* v1.14.3 — WHICH town page. Until a second town existed this was always /centreville. Now the page
+   of the town being shown is asked for with the same open `whoami` the town admin page uses (it
+   answers the town's name and its page, nothing private). For the default supply the answer is
+   known and is NOT asked, so Centreville's page makes exactly the requests it made before. When the
+   answer is missing or not a plain path on this site, HUB stays empty and no Sign in link is drawn:
+   a link to another town's page would sign the person in to the wrong town. */
+let HUB = WSSN === WSSN_DEFAULT ? '/centreville' : '';
+const signInHref = () => HUB ? `${HUB}?next=${encodeURIComponent(location.pathname + location.search)}` : '';
+/* v1.14.4 — the lookup never holds the page up. Until 1.14.3 the first draw waited for it, so a slow
+   answer meant a slow page (4 s measured with a 4 s answer). Now the page draws at once with the
+   plain "Sign in on your town's CivicScope page" wording, and the links are filled in only when a
+   valid answer arrives (fillHub below). The lookup gives up after HUB_WAIT_MS; a slow, failed or
+   missing answer leaves that wording in place. The default supply never asks (no request, no wait). */
+const HUB_WAIT_MS = 3000;
+async function learnHub() {
+  if (WSSN === WSSN_DEFAULT) return;
+  const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = setTimeout(() => { if (ctl) ctl.abort(); }, HUB_WAIT_MS);
+  try {
+    const r = await fetch('/api/water-town', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'whoami', wssn: WSSN }),
+      signal: ctl ? ctl.signal : undefined,
+    });
+    const t = r.ok ? await r.json() : null;
+    const hub = t && typeof t.hub === 'string' ? t.hub : '';
+    if (/^\/[a-z0-9][a-z0-9-]*$/.test(hub)) HUB = hub;
+  } catch { /* no link is better than a wrong one */ } finally { clearTimeout(timer); }
+}
+/* Fill in the sign-in links drawn before the lookup answered. Only the spots marked data-hub-signin
+   (drawn only while HUB was empty) change; nothing happens when signed in or when no address came. */
+let SIGNIN_CONFIGURED = false;
+function fillHub() {
+  if (!signInHref() || ME) return;
+  const href = esc(signInHref());
+  if (SIGNIN_CONFIGURED && !$('who').innerHTML.trim()) $('who').innerHTML = `<a href="${href}">Sign in</a>`;
+  for (const el of document.querySelectorAll('[data-hub-signin]')) {
+    el.outerHTML = el.dataset.hubSignin === 'banner'
+      ? `<a class="btn" style="margin-left:6px" href="${href}">Sign in</a>`
+      : `<a href="${href}">Sign in</a> to add or correct a ${esc(el.dataset.label || '')} sample.`;
+  }
+}
 
 async function paintWho() {
+  const hubKnown = learnHub();
+  // Any supply other than the default does NOT wait: the links are filled in when the answer comes.
+  // The default supply keeps its 1.14.3 sequence exactly (its lookup makes no request and is settled).
+  const isDefault = WSSN === WSSN_DEFAULT;
+  if (!isDefault) hubKnown.then(() => fillHub());
   let me;
   try {
     const r = await fetch('/api/auth-google', {
@@ -1973,8 +2045,10 @@ async function paintWho() {
       body: JSON.stringify({ action: 'me' }),
     });
     me = await r.json();
-  } catch { return; }
+  } catch { if (isDefault) await hubKnown; return; }
+  if (isDefault) await hubKnown;
   ME = me && me.signedIn && me.user ? me.user : null;
+  SIGNIN_CONFIGURED = Boolean(me && me.configured);
   const w = $('who');
   if (me && me.signedIn && me.user) {
     w.innerHTML = (me.user.picture ? `<img src="${esc(me.user.picture)}" alt="">` : '')
@@ -1992,7 +2066,7 @@ async function paintWho() {
       a.href = `/water/admin?wssn=${encodeURIComponent(WSSN)}`;
       a.style.display = '';
     }).catch(() => {});
-  } else if (me && me.configured) {
+  } else if (me && me.configured && signInHref()) {
     /* The hub owns the sign-in button; sending her there keeps ONE place that knows how to do it.
        Two copies of a sign-in flow is two things to keep working. */
     w.innerHTML = `<a href="${esc(signInHref())}">Sign in</a>`;
