@@ -3,22 +3,22 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>CivicScope | Well testing, municipal answers and cost feasibility for the public sector</title>
-<meta name="description" content="CivicScope builds practical tools for local government: Well Testing for water operators, Ask for village and town offices, and free construction cost feasibility for government, schools and infrastructure." />
+<title>CivicScope | Practical tools for the work of local government</title>
+<meta name="description" content="CivicScope builds practical tools for local government. Well Testing lets water operators take the daily well readings on a phone, see them in the office as they land, and have the month's EGLE report filled in." />
 <meta property="og:title" content="CivicScope | Practical tools for the work of local government" />
-<meta property="og:description" content="Daily well readings that fill in the state report. Answers from your own ordinances. A construction cost range in 30 seconds." />
+<meta property="og:description" content="Daily well readings on a phone or tablet, live review for the operator-in-charge, and the EGLE Monthly Operation Report filled in for you." />
 <meta property="og:url" content="https://www.civicscope.io" />
 <meta property="og:type" content="website" />
 <meta property="og:image" content="https://www.civicscope.io/og-image.png" />
 <link rel="canonical" href="https://www.civicscope.io" />
-<!-- Version: hub v1.2.0 -->
+<!-- Version: hub v1.3.0 | 2026-12-13 -->
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
   "@type": "Organization",
   "name": "CivicScope",
   "url": "https://www.civicscope.io",
-  "description": "Practical tools for local government: well testing records and state reporting for water operators, a question box over the documents a municipality publishes, and construction cost feasibility for government, schools and infrastructure.",
+  "description": "Practical tools for local government: well testing records and state reporting for water operators.",
   "logo": "https://www.civicscope.io/og-image.png"
 }
 </script>
@@ -33,7 +33,6 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect x='5' y='20' width='22' height='8' fill='none' stroke='%231c1917' stroke-width='2' stroke-linejoin='round'/><line x1='10' y1='20' x2='10' y2='14' stroke='%231c1917' stroke-width='1.8' stroke-linecap='round'/><line x1='16' y1='20' x2='16' y2='14' stroke='%231c1917' stroke-width='1.8' stroke-linecap='round'/><line x1='22' y1='20' x2='22' y2='14' stroke='%231c1917' stroke-width='1.8' stroke-linecap='round'/><line x1='6' y1='14' x2='26' y2='14' stroke='%231c1917' stroke-width='2' stroke-linecap='round'/><polyline points='7,14 16,4 25,14' fill='none' stroke='%23c2410c' stroke-width='2.5' stroke-linejoin='round' stroke-linecap='round'/><rect x='13' y='22' width='6' height='6' rx='3' fill='%23c2410c'/></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Gloria+Hallelujah&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/civicscope.css">
 <style>
 /* ── Hub-specific ── */
@@ -61,41 +60,29 @@
   margin: 20px auto 0;
 }
 
-/* Product cards (Well Testing, Ask) */
+/* The product card (hub v1.3.0: Well Testing is the one product, so the card runs the
+   width of the hero as a single feature: text on the left, its points on the right.
+   It stacks to one column at 860px and below.) */
 .products {
-  max-width: var(--page-max);
+  max-width: 920px;
   margin: 0 auto;
   padding: 0 var(--page-pad) var(--space-2xl);
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 24px;
 }
-.products .choice { padding: 36px 32px; }
+.products .choice.feature {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: 40px;
+  align-items: center;
+  padding: 44px 44px 40px;
+}
+.feature-main { display: flex; flex-direction: column; }
 .products .choice-name { font-size: 1.75rem; }
-.products .choice-name em { font-style: italic; color: var(--accent); }
 .products .choice-desc { font-size: 1rem; flex-grow: 0; }
-.choice-points { list-style: none; margin: 0 0 22px; border-top: 1px solid var(--rule); padding-top: 16px; flex-grow: 1; }
-.choice-points li { font-size: 0.88rem; color: var(--ink-light); padding: 4px 0 4px 20px; position: relative; line-height: 1.5; }
-.choice-points li::before { content: ''; position: absolute; left: 0; top: 11px; width: 9px; height: 5px; border-left: 1.8px solid var(--accent); border-bottom: 1.8px solid var(--accent); transform: rotate(-45deg); }
+.products .choice-covers { margin-bottom: 18px; }
+.choice-points { list-style: none; margin: 0; border-left: 1px solid var(--rule); padding: 4px 0 4px 32px; }
+.choice-points li { font-size: 0.92rem; color: var(--ink-light); padding: 6px 0 6px 20px; position: relative; line-height: 1.5; }
+.choice-points li::before { content: ''; position: absolute; left: 0; top: 13px; width: 9px; height: 5px; border-left: 1.8px solid var(--accent); border-bottom: 1.8px solid var(--accent); transform: rotate(-45deg); }
 
-/* Cost section (its heading was the page hero until hub v1.2.0) */
-.cost-band { background: var(--cream-dark); border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding-bottom: var(--space-2xl); }
-.cost-head { text-align: center; max-width: 820px; margin: 0 auto; padding: clamp(56px, 8vw, 88px) var(--page-pad) clamp(32px, 5vw, 52px); scroll-margin-top: 64px; }
-.cost-head .cs-label { justify-content: center; margin-bottom: 18px; }
-.cost-head h2 { font-family: var(--font-display); font-weight: 600; letter-spacing: -0.03em; line-height: 1.1; font-size: clamp(2rem, 4vw, 3rem); color: var(--ink); }
-.cost-head h2 em { font-style: italic; color: var(--accent); }
-.cost-head p { font-size: clamp(1rem, 1.8vw, 1.15rem); color: var(--ink-light); font-weight: 300; max-width: 640px; margin: 18px auto 0; }
-.cost-band .chooser { padding-bottom: 0; }
-
-/* Channel chooser */
-.chooser {
-  max-width: var(--page-max);
-  margin: 0 auto;
-  padding: 0 var(--page-pad) var(--space-2xl);
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 24px;
-}
 .choice {
   display: flex;
   flex-direction: column;
@@ -109,8 +96,6 @@
   position: relative;
 }
 .choice:hover { border-color: var(--accent); transform: translateY(-3px); box-shadow: var(--shadow-md); }
-.choice.soon { background: var(--cream-dark); }
-.choice.soon:hover { border-color: var(--muted-light); }
 .choice-icon { font-size: 30px; margin-bottom: 14px; }
 .choice-name {
   font-family: var(--font-display);
@@ -126,44 +111,11 @@
 .choice-desc { font-size: 0.95rem; color: var(--ink-light); font-weight: 300; margin: 10px 0 18px; line-height: 1.55; flex-grow: 1; }
 .choice-covers { font-size: 0.8rem; color: var(--muted); margin-bottom: 22px; }
 .choice-cta { font-size: 0.9rem; font-weight: 600; color: var(--accent); display: inline-flex; align-items: center; gap: 6px; }
-.choice.soon .choice-cta { color: var(--muted); }
 .choice-badge {
   position: absolute; top: 18px; right: 18px;
   font-size: 0.6rem; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase;
   color: var(--accent); background: var(--accent-light); padding: 3px 9px; border-radius: 20px;
 }
-.choice.soon .choice-badge { color: var(--muted); background: #e9e3d8; }
-
-/* Crayon "for Schools" mark */
-.for-schools-tag {
-  font-family: 'Gloria Hallelujah', cursive;
-  font-size: 1.05rem; line-height: 1; color: var(--accent);
-  transform: rotate(-4deg); display: inline-block; position: relative;
-  padding-bottom: 4px; white-space: nowrap;
-}
-.for-schools-tag::after {
-  content: ''; position: absolute; left: -4px; right: -4px; bottom: -1px; height: 8px;
-  background: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 130 10' preserveAspectRatio='none'><path d='M2,6 C20,1 35,9 52,5 C70,1 86,9 104,4 C114,2 122,7 128,5' stroke='%23c2410c' stroke-width='2.5' fill='none' stroke-linecap='round'/></svg>") no-repeat center bottom / 100% 8px;
-}
-
-/* Slim shared band */
-.hub-band { background: var(--white); border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
-.hub-band-inner { max-width: var(--page-max); margin: 0 auto; padding: var(--section-pad) var(--page-pad); }
-.hub-band h2 { font-family: var(--font-display); font-weight: 600; font-size: clamp(1.6rem, 3vw, 2.2rem); letter-spacing: -0.02em; text-align: center; margin-bottom: 8px; }
-.hub-band .sub { text-align: center; color: var(--muted); font-weight: 300; margin-bottom: 48px; }
-.steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; }
-.step .n { font-family: var(--font-display); font-size: 1.6rem; color: var(--accent); font-weight: 600; }
-.step h3 { font-size: 1.05rem; margin: 8px 0 6px; }
-.step p { font-size: 0.9rem; color: var(--ink-light); font-weight: 300; line-height: 1.55; }
-
-/* Story */
-.hub-story { padding: clamp(56px,8vw,96px) var(--page-pad); }
-.hub-story-inner { max-width: 760px; margin: 0 auto; text-align: center; }
-.hub-story .cs-label { justify-content: center; margin-bottom: 18px; }
-.hub-story h2 { font-family: var(--font-display); font-weight: 600; font-size: clamp(1.8rem,3.5vw,2.6rem); letter-spacing: -0.02em; line-height: 1.12; color: var(--ink); }
-.hub-story h2 em { font-style: italic; color: var(--accent); }
-.hub-story-text { margin-top: 22px; }
-.hub-story-text p { font-size: 1.05rem; color: var(--ink-light); font-weight: 300; line-height: 1.7; margin-top: 16px; }
 
 /* Final CTA */
 .hub-final { background: var(--cream-dark); border-top: 1px solid var(--rule); padding: clamp(56px,8vw,96px) var(--page-pad); text-align: center; }
@@ -174,8 +126,6 @@
 .hub-final-cta { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; margin-top: 28px; }
 .hub-final-cta a { font-family: var(--font-body); font-size: 0.95rem; font-weight: 600; color: #fff; background: var(--accent); padding: 13px 26px; border-radius: 8px; text-decoration: none; transition: background var(--ease); }
 .hub-final-cta a:hover { background: var(--accent-hover); }
-.hub-final-note { font-size: 0.88rem; color: var(--muted); margin-top: 22px; }
-.hub-final-note a { color: var(--accent); text-decoration: none; font-weight: 500; }
 
 /* Footer */
 .hub-footer { background: var(--ink); color: rgba(255,255,255,0.7); padding: 48px var(--page-pad); }
@@ -185,10 +135,10 @@
 .hub-footer-links { display: flex; gap: 24px; font-size: 0.85rem; flex-wrap: wrap; }
 
 @media (max-width: 860px) {
-  .chooser { grid-template-columns: 1fr; }
-  .products { grid-template-columns: 1fr; }
-  .products .choice { padding: 32px 28px; }
-  .steps { grid-template-columns: 1fr; gap: 24px; }
+  .products .choice.feature { grid-template-columns: 1fr; gap: 0; padding: 32px 28px; }
+  .choice-points { border-left: 0; border-top: 1px solid var(--rule); padding: 16px 0 0; margin-top: 4px; }
+  .choice-points li { font-size: 0.88rem; padding: 4px 0 4px 20px; }
+  .choice-points li::before { top: 11px; }
 }
 @media (max-width: 480px) {
   /* 375px overflow fix (2026-07-08) */
@@ -218,10 +168,8 @@
     <div class="cs-header-divider"></div>
     <span class="cs-header-tagline">Tools for the public sector</span>
     <nav class="cs-nav">
-      <a href="/well-testing">Well Testing</a>
-      <a href="/ask">Ask</a>
-      <a href="#cost">Cost Tools</a>
-      <a href="https://app.civicscope.io/civicscope" class="cs-btn cs-btn-nav">Free Cost Tool →</a>
+      <a href="/well-testing#contact">Request a walkthrough</a>
+      <a href="/well-testing" class="cs-btn cs-btn-nav">Well Testing →</a>
     </nav>
   </div>
 </header>
@@ -229,125 +177,36 @@
 <section class="hub-hero">
   <div class="cs-label">Built for the public sector</div>
   <h1>Practical tools for <em>the work of local government.</em></h1>
-  <p>Daily well readings that fill in the state report. Answers from your own ordinances. A construction cost range in 30 seconds. Each one built with the people who do the work.</p>
+  <p>Daily well readings that fill in the state report. Built side by side with the people who do the work.</p>
 </section>
 
 <section class="products" aria-label="CivicScope products">
 
-  <a class="choice" href="/well-testing">
+  <a class="choice feature" href="/well-testing">
     <span class="choice-badge">New</span>
-    <div class="choice-icon">💧</div>
-    <div class="choice-name">Well Testing</div>
-    <div class="choice-desc">For water operators. Take the daily well readings on a phone, see them in the office as they land, and let the month's EGLE report fill itself in.</div>
+    <div class="feature-main">
+      <div class="choice-icon">💧</div>
+      <div class="choice-name">Well Testing</div>
+      <div class="choice-desc">For water operators. Take the daily well readings on a phone, see them in the office as they land, and let the month's EGLE report fill itself in.</div>
+      <div class="choice-covers">Operators-in-charge · contract operators · village water systems</div>
+      <span class="choice-cta">See Well Testing <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M2 7h10M8 3l4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+    </div>
     <ul class="choice-points">
       <li>Readings on a phone or tablet, even with no signal</li>
       <li>Real-time review for the operator-in-charge</li>
       <li>The Monthly Operation Report, filled in for you</li>
     </ul>
-    <div class="choice-covers">Operators-in-charge · contract operators · village water systems</div>
-    <span class="choice-cta">See Well Testing <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M2 7h10M8 3l4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
   </a>
 
-  <a class="choice" href="/ask">
-    <span class="choice-badge">Live</span>
-    <div class="choice-icon">💬</div>
-    <div class="choice-name">Ask <em>your village</em></div>
-    <div class="choice-desc">For village and town offices. A question box that answers in plain English from your own ordinances, minutes and website.</div>
-    <ul class="choice-points">
-      <li>Answers only from your own published documents</li>
-      <li>The source linked every time</li>
-      <li>Reads scanned pages nobody could search before</li>
-    </ul>
-    <div class="choice-covers">Managers · clerks · zoning staff · residents</div>
-    <span class="choice-cta">See Ask <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M2 7h10M8 3l4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-  </a>
-
-</section>
-
-<div class="cost-band">
-<section class="cost-head" id="cost">
-  <div class="cs-label">Free cost feasibility</div>
-  <h2>Cost clarity for <em>every public project.</em></h2>
-  <p>A regionally-calibrated construction cost range in about 30 seconds — before the first call, the first meeting, or the first contractor. Pick the version built for your work.</p>
-</section>
-
-<section class="chooser" aria-label="Choose your version">
-
-  <a class="choice" href="/for-government">
-    <span class="choice-badge">Live</span>
-    <div class="choice-icon">🏛️</div>
-    <div class="choice-name">Government</div>
-    <div class="choice-desc">For any local government office sizing up a capital project — fire stations, public works garages, town halls, parks, courts.</div>
-    <div class="choice-covers">Cities · towns · counties · departments</div>
-    <span class="choice-cta">Explore CivicScope <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M2 7h10M8 3l4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-  </a>
-
-  <a class="choice" href="/for-schools">
-    <span class="choice-badge">Live</span>
-    <div class="choice-icon">🎒</div>
-    <div class="choice-name">CivicScope <span class="for-schools-tag">for Schools</span></div>
-    <div class="choice-desc">For Indiana school leaders facing deferred maintenance under SEA 1 — HVAC, roofing, renovations, additions — plus how BOT funds them without a referendum.</div>
-    <div class="choice-covers">Superintendents · CFOs · facilities directors · boards</div>
-    <span class="choice-cta">Explore for Schools <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M2 7h10M8 3l4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-  </a>
-
-  <a class="choice" href="/for-infrastructure">
-    <span class="choice-badge">Live</span>
-    <div class="choice-icon">🛣️</div>
-    <div class="choice-name">Infrastructure</div>
-    <div class="choice-desc">For horizontal public works — roads, water mains, sanitary and storm sewer, lift stations, treatment upgrades.</div>
-    <div class="choice-covers">Public works · utilities · engineering</div>
-    <span class="choice-cta">Explore Infrastructure <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M2 7h10M8 3l4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-  </a>
-
-</section>
-</div>
-
-<section class="hub-story">
-  <div class="hub-story-inner">
-    <div class="cs-label">Why CivicScope exists</div>
-    <h2>The feasibility question <em>should come first.</em></h2>
-    <div class="hub-story-text">
-      <p>A public project starts as an idea — a new fire station, a school's failing HVAC, a water main that can't wait. But the moment you call an architect or a contractor to ask "what does this cost?", you're in their process — and they're sizing up your budget before you've asked a single question.</p>
-      <p>Search online and you'll find national averages from years ago that mean nothing for your community, your project, your market. The one question that should come first — <strong>is this actually feasible?</strong> — has never had a good answer.</p>
-      <p>CivicScope changes the starting point: a regionally-calibrated cost range in about 30 seconds, before the first call, before the first meeting, while the decision is still yours.</p>
-    </div>
-  </div>
-</section>
-
-<section class="hub-band">
-  <div class="hub-band-inner">
-    <h2>Same idea, three audiences</h2>
-    <p class="sub">Describe a project in plain language. Get a real number. Bring it to the table.</p>
-    <div class="steps">
-      <div class="step">
-        <div class="n">1</div>
-        <h3>Describe it plainly</h3>
-        <p>No specs, no drawings. Tell us what you're thinking and where you are — we calibrate to your regional market.</p>
-      </div>
-      <div class="step">
-        <div class="n">2</div>
-        <h3>Get a cost range</h3>
-        <p>A preliminary range with a confidence rating and plain-language narrative in about 30 seconds — privately, before anyone knows your budget.</p>
-      </div>
-      <div class="step">
-        <div class="n">3</div>
-        <h3>Make the case</h3>
-        <p>A board- or council-ready briefing and a delivery-path comparison so you can move from "can we afford it?" to "here's the plan."</p>
-      </div>
-    </div>
-  </div>
 </section>
 
 <section class="hub-final">
   <div class="hub-final-inner">
-    <h2>Start with <em>the number.</em></h2>
-    <p>The cost tools are free to use, always. No signup, no commitment. Pick the version built for your work.</p>
+    <h2>See it with <em>your own wells.</em></h2>
+    <p>Tell us about your system and we will walk you through the round, the review page and a finished report.</p>
     <div class="hub-final-cta">
-      <a href="/for-government">For Government</a>
-      <a href="/for-schools">For Schools</a>
+      <a href="/well-testing#contact">Request a walkthrough</a>
     </div>
-    <p class="hub-final-note">All three cost tools are live — <a href="/for-infrastructure">explore Infrastructure →</a><br>Run a water system or a village office? See <a href="/well-testing">Well Testing →</a> and <a href="/ask">Ask →</a></p>
   </div>
 </section>
 
@@ -356,10 +215,7 @@
     <div>CivicScope · Tools for the public sector</div>
     <div class="hub-footer-links">
       <a href="/well-testing">Well Testing</a>
-      <a href="/ask">Ask</a>
-      <a href="/for-government">Government</a>
-      <a href="/for-schools">Schools</a>
-      <a href="/for-infrastructure">Infrastructure</a>
+      <a href="/privacy">Privacy</a>
       <a href="mailto:info@civicscope.io">info@civicscope.io</a>
     </div>
   </div>

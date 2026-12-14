@@ -6,10 +6,6 @@
   },
   "crons": [
     {
-      "path": "/api/digest",
-      "schedule": "0 11 * * *"
-    },
-    {
       "path": "/api/water-reminder",
       "schedule": "0 12 7 * *"
     }
@@ -131,9 +127,134 @@
       "statusCode": 301
     },
     {
-      "source": "/mytesla",
-      "destination": "/mytesla/",
-      "statusCode": 308
+      "source": "/civicscope(/.*)?",
+      "destination": "/",
+      "statusCode": 301
+    },
+    {
+      "source": "/civicscope-schools(/.*)?",
+      "destination": "/",
+      "statusCode": 301
+    },
+    {
+      "source": "/civicscope-infrastructure(/.*)?",
+      "destination": "/",
+      "statusCode": 301
+    },
+    {
+      "source": "/civicscope-pro(/.*)?",
+      "destination": "/",
+      "statusCode": 301
+    },
+    {
+      "source": "/civicscope-qa(/.*)?",
+      "destination": "/",
+      "statusCode": 301
+    },
+    {
+      "source": "/pro/(.*)",
+      "destination": "/",
+      "statusCode": 301
+    },
+    {
+      "source": "/schools(/.*)?",
+      "destination": "/",
+      "statusCode": 301
+    },
+    {
+      "source": "/infrastructure(/.*)?",
+      "destination": "/",
+      "statusCode": 301
+    },
+    {
+      "source": "/qa(/.*)?",
+      "destination": "/",
+      "statusCode": 301
+    },
+    {
+      "source": "/for-government(/.*)?",
+      "destination": "/",
+      "statusCode": 301
+    },
+    {
+      "source": "/for-schools(/.*)?",
+      "destination": "/",
+      "statusCode": 301
+    },
+    {
+      "source": "/for-infrastructure(/.*)?",
+      "destination": "/",
+      "statusCode": 301
+    },
+    {
+      "source": "/fire-station-cost(/.*)?",
+      "destination": "/",
+      "statusCode": 301
+    },
+    {
+      "source": "/public-works-garage-cost(/.*)?",
+      "destination": "/",
+      "statusCode": 301
+    },
+    {
+      "source": "/community-center-cost(/.*)?",
+      "destination": "/",
+      "statusCode": 301
+    },
+    {
+      "source": "/splash-pad-cost(/.*)?",
+      "destination": "/",
+      "statusCode": 301
+    },
+    {
+      "source": "/salt-shed-cost(/.*)?",
+      "destination": "/",
+      "statusCode": 301
+    },
+    {
+      "source": "/try(/.*)?",
+      "destination": "/",
+      "statusCode": 301
+    },
+    {
+      "source": "/ask(/.*)?",
+      "destination": "/",
+      "statusCode": 301
+    },
+    {
+      "source": "/bristol(/.*)?",
+      "destination": "/",
+      "statusCode": 301
+    },
+    {
+      "source": "/api/claude(\\.js|/)?",
+      "destination": "/",
+      "statusCode": 301
+    },
+    {
+      "source": "/api/digest(\\.js|/)?",
+      "destination": "/",
+      "statusCode": 301
+    },
+    {
+      "source": "/api/log(\\.js|/)?",
+      "destination": "/",
+      "statusCode": 301
+    },
+    {
+      "source": "/api/qa-log(\\.js|/)?",
+      "destination": "/",
+      "statusCode": 301
+    },
+    {
+      "source": "/api/try(\\.js|/)?",
+      "destination": "/",
+      "statusCode": 301
+    },
+    {
+      "source": "/mytesla(/.*)?",
+      "destination": "/",
+      "statusCode": 307
     }
   ],
   "rewrites": [
@@ -168,10 +289,6 @@
       ]
     },
     {
-      "source": "/try/:slug",
-      "destination": "/api/try?slug=:slug"
-    },
-    {
       "source": "/unsubscribe",
       "destination": "/api/unsubscribe"
     },
@@ -180,36 +297,8 @@
       "destination": "/civicscope-admin/index.html"
     },
     {
-      "source": "/qa",
-      "destination": "/civicscope-qa/index.html"
-    },
-    {
-      "source": "/schools",
-      "destination": "/civicscope-schools/index.html"
-    },
-    {
-      "source": "/infrastructure",
-      "destination": "/civicscope-infrastructure/index.html"
-    },
-    {
-      "source": "/for-government",
-      "destination": "/for-government/index.html"
-    },
-    {
-      "source": "/for-schools",
-      "destination": "/for-schools/index.html"
-    },
-    {
-      "source": "/for-infrastructure",
-      "destination": "/for-infrastructure/index.html"
-    },
-    {
       "source": "/well-testing",
       "destination": "/well-testing/index.html"
-    },
-    {
-      "source": "/ask",
-      "destination": "/ask/index.html"
     },
     {
       "source": "/pool",
@@ -252,26 +341,6 @@
       "destination": "/pool/terms.html"
     },
     {
-      "source": "/fire-station-cost",
-      "destination": "/fire-station-cost/index.html"
-    },
-    {
-      "source": "/public-works-garage-cost",
-      "destination": "/public-works-garage-cost/index.html"
-    },
-    {
-      "source": "/community-center-cost",
-      "destination": "/community-center-cost/index.html"
-    },
-    {
-      "source": "/splash-pad-cost",
-      "destination": "/splash-pad-cost/index.html"
-    },
-    {
-      "source": "/salt-shed-cost",
-      "destination": "/salt-shed-cost/index.html"
-    },
-    {
       "source": "/centreville",
       "destination": "/civicscope-village/index.html"
     },
@@ -302,22 +371,6 @@
     {
       "source": "/board-export",
       "destination": "/board-export/index.html"
-    },
-    {
-      "source": "/bristol",
-      "destination": "/civicscope-village/index.html"
-    },
-    {
-      "source": "/bristol/ask",
-      "destination": "/civicscope-muni/index.html"
-    },
-    {
-      "source": "/mytesla/",
-      "destination": "https://tesla-ten-rho.vercel.app/"
-    },
-    {
-      "source": "/mytesla/:path*",
-      "destination": "https://tesla-ten-rho.vercel.app/:path*"
     },
     {
       "source": "/.well-known/appspecific/com.tesla.3p.public-key.pem",
