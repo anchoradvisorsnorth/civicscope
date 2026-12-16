@@ -10,7 +10,7 @@
 const CODE = () => process.env.FOOTBALL_POOL_CODE;
 // Bump on every change to this file — GET ?ver=1 returns it, so the LIVE function build is verifiable
 // (the Vercel webhook has served stale function builds before; see CLAUDE.md deploy gotcha 2026-07-16).
-const VER = '3.25.0-bowl-weeks';  // lock reminder counts an empty unlocked week as not built; dayList skips games with no date (2026-12-16)
+const VER = '3.26.0-season-end';  // season = ET year with Jan–Mar in the year before; lock reminder silent after week 19 and Feb 15–Jul 31; notify_change sends the changelog from the roster (2026-12-16)
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -203,6 +203,12 @@ export default async function handler(req, res) {
     }).formatToParts(d).reduce((a, p) => (a[p.type] = p.value, a), {});
     return { y: +f.year, m: +f.month, day: +f.day, weekday: f.weekday, hour: +f.hour % 24, minute: +f.minute };
   };
+  /* ⛔ THE SEASON IS NOT THE CALENDAR YEAR (2026-12-16). The reminders and the hourly scorer read
+     the rows of the UTC calendar year (getFullYear), so from 00:00 UTC on Jan 1 2027 — still Dec 31 evening Eastern
+     time — they would look for 2027 weeks, and 2026-w18 and w19 would never score or be
+     announced. The season is the calendar year in America/New_York, except January through March,
+     which belong to the season that started the August before. */
+  const poolSeason = (now = new Date()) => { const p = etParts(now); return p.m <= 3 ? p.y - 1 : p.y; };
   // UTC instant for a given ET wall-clock time, found by correcting the guess against the real zone.
   const etToUtc = (y, m, day, hour, minute) => {
     let t = Date.UTC(y, m - 1, day, hour, minute);
@@ -1097,8 +1103,13 @@ export default async function handler(req, res) {
          to Postseason left an empty `2026-post5` row. Counted as a draft it would either nudge
          "is built (0 games)" or hide the real draft beside it, so it counts as not built: with
          only such rows the "no week is built yet" message goes; a locked week beside one stays
-         silent; a real draft beside one is the week named. Pure, so the gate can run it. */
-      const lockReminderMessage = (rows) => {
+         silent; a real draft beside one is the week named. Pure, so the gate can run it.
+         ⛔ NOTHING TO BUILD IS NOT "NO WEEK IS BUILT" (2026-12-16, same day). After the season that
+         line would go out every Thursday until August. With no open week it is now silent once
+         regular week 19 (NFL week 18, the last) is final — the postseason is the commissioner's
+         choice, not a deadline — and in the off-season, Feb 15 through Jul 31 ET. A real unlocked
+         draft with games is still named in any month. `now` is passed in to keep this pure. */
+      const lockReminderMessage = (rows, now = new Date()) => {
         const weeks = (rows || []).filter(r => /^\d{4}-(w\d+|pre\d+|post\d+)$/.test(r.slug));
         const open = weeks.filter(w => !w.data?.finalized
           && (w.data?.slateLocked || (w.data?.games || []).length > 0));
@@ -1108,6 +1119,9 @@ export default async function handler(req, res) {
           const n = (w.data?.games || []).length;
           return `The Pool: ${w.data?.label || w.slug} is built (${n} game${n === 1 ? '' : 's'}) but NOT locked — it is due by 9:30 this morning. Lock it so the group can pick: app.civicscope.io/pool/commish`;
         }
+        if (!open.length && weeks.some(w => /-w19$/.test(w.slug) && w.data?.finalized)) return null;
+        const et = etParts(now), md = et.m * 100 + et.day;
+        if (!open.length && md >= 215 && md <= 731) return null;
         if (!open.length) {
           return `The Pool: no week is built yet and the slate is due by 9:30 this morning. Build and lock it at app.civicscope.io/pool/commish`;
         }
@@ -1121,10 +1135,10 @@ export default async function handler(req, res) {
         if (!req.body.force && !etWindow('Thu', 6)) {
           return res.status(200).json({ nudged: false, reason: 'outside the Thu 06:30 ET window' });
         }
-        const season = new Date().getFullYear();
+        const season = poolSeason();
         const lr = await sb(`football_pools?slug=like.${season}-*&select=slug,data&order=slug.desc`);
         const rows = lr.ok ? await lr.json() : [];
-        const msg = lockReminderMessage(rows);
+        const msg = lockReminderMessage(rows, new Date());
         if (!msg) return res.status(200).json({ nudged: false, reason: 'a slate is already locked' });
 
         // Goes to the COMMISSIONER — the person who can actually act on it.
@@ -1167,7 +1181,7 @@ export default async function handler(req, res) {
         if (!req.body.force && !etWindow('Sat', 7)) {
           return res.status(200).json({ nudged: false, reason: 'outside the Sat 07:00 ET window' });
         }
-        const season = new Date().getFullYear();
+        const season = poolSeason();
         const pr = await sb(`football_pools?slug=like.${season}-*&select=slug,data&order=slug.desc`);
         const prRows = pr.ok ? await pr.json() : [];
         const candidates = prRows
@@ -1227,7 +1241,7 @@ export default async function handler(req, res) {
       }
 
       // ---- commissioner actions ----
-      if (['save_players', 'get_players_full', 'list_people', 'save_week', 'lock_slate', 'finalize_week', 'notify_all_locked'].includes(action)) {
+      if (['save_players', 'get_players_full', 'list_people', 'save_week', 'lock_slate', 'finalize_week', 'notify_all_locked', 'notify_change'].includes(action)) {
         if (!CODE() || req.body.code !== CODE()) return res.status(403).json({ error: 'bad code' });
 
         /* ⛔ THE SANDBOX BOUNDARY DID NOT COVER THIS ACTION, AND IT COST THE LIVE ROSTER
@@ -1714,6 +1728,77 @@ export default async function handler(req, res) {
           return res.status(200).json({ slug, ...told, reachable: roster.filter(p => p.canText).length });
         }
 
+        /* ---- THE "WHAT CHANGED" EMAIL, SENT FROM HERE (Keith, 2026-12-16) ----
+           Since 2026-07-16 every pool change was announced by scripts/notify-pool-change.js, which
+           carried the recipients' addresses in source and called the mail provider itself — so it
+           could only run on a machine holding the mail key, and a session that could not run it
+           handed Keith a command instead. The send now lives here, like the winner emails, and the
+           recipients come from the ROSTER: To = the commissioner(s) (same test as the lock nudge),
+           Cc = the observers (role 'observer'), each only with an address and email switched on.
+           `audience:'keith'` is the old build mode: observers only, subject "[build] ". The caller
+           names no address and never gets one back — names only, in every answer. One email, not one
+           per person. No recipient = 409 and nothing sent. `dryRun:true` builds the email and stops.
+           buildChangeEmail is pure (body + roster in, email or refusal out) so the gate can run it. */
+        const buildChangeEmail = (body, roster) => {
+          const b = body || {};
+          const title = typeof b.title === 'string' ? b.title.replace(/\s+/g, ' ').trim() : '';   // one line: it becomes the subject
+          const changes = Array.isArray(b.changes) ? b.changes : null;
+          if (!title || title.length > 200) return { status: 400, error: 'title must be a non-empty string of at most 200 characters' };
+          if (!changes || changes.length < 1 || changes.length > 12) return { status: 400, error: 'changes must be a list of 1 to 12 items' };
+          if (changes.some(c => typeof c !== 'string' || !c.trim() || c.length > 1000)) return { status: 400, error: 'each change must be a non-empty string of at most 1000 characters' };
+          const build = b.audience === 'keith';
+          const reach = (roster || []).filter(p => p.email && p.wantsEmail);
+          const commish = reach.filter(p => p.role === 'commissioner' || p.globalRole === 'commissioner');
+          const observers = reach.filter(p => p.role === 'observer');
+          const to = build ? observers : commish;
+          const toEmails = new Set(to.map(p => String(p.email).toLowerCase()));
+          const cc = build ? [] : observers.filter(p => !toEmails.has(String(p.email).toLowerCase()));
+          if (!to.length) return { status: 409, error: build ? 'no observer with email on the roster — nothing sent' : 'no commissioner with email on the roster — nothing sent' };
+          const first = String(to[0].name || '').trim().split(/\s+/)[0] || '';
+          const greet = build ? 'Build note —' : `${escHtml(first.charAt(0).toUpperCase() + first.slice(1).toLowerCase())} —`;
+          const items = changes.map(c => `<li style="margin:8px 0;line-height:1.5">${escHtml(c)}</li>`).join('');
+          const html = `<div style="font-family:-apple-system,Segoe UI,Arial,sans-serif;max-width:560px;margin:0 auto;color:#101828">
+  <div style="background:linear-gradient(135deg,#0a2240,#14532d);color:#fff;padding:16px 22px;border-radius:10px 10px 0 0">
+    <div style="font-size:18px;font-weight:800">🛠️ Pool update — ${escHtml(title)}</div>
+    <div style="font-size:13px;color:#b9c6da;margin-top:3px">A quick heads-up on what changed in the pool app.</div>
+  </div>
+  <div style="border:1px solid #e4e7ec;border-top:none;border-radius:0 0 10px 10px;padding:18px 22px;background:#fff">
+    <p style="font-size:15px;line-height:1.6;margin:0 0 10px">${greet}</p>
+    <ul style="font-size:15px;padding-left:20px;margin:0 0 14px">${items}</ul>
+    <div style="font-size:13px;color:#667085">Golf: <a href="https://app.civicscope.io/pool/golf/picks" style="color:#0a2240">/pool/golf/picks</a> · Football commissioner: <a href="https://app.civicscope.io/pool/commish" style="color:#0a2240">/pool/commish</a> · Board: <a href="https://app.civicscope.io/pool/football" style="color:#0a2240">/pool/football</a><br>Reply with any tweaks.</div>
+  </div></div>`;
+          return { ok: true, subject: (build ? '[build] ' : '') + `🛠️ Pool update — ${title}`, html, to, cc };
+        };
+        if (action === 'notify_change') {
+          const roster = await loadRoster('');
+          const mail = buildChangeEmail(req.body, roster);
+          if (!mail.ok) return res.status(mail.status).json({ error: mail.error });
+          const names = (list) => list.map(p => p.name);
+          if (req.body.dryRun === true) {
+            return res.status(200).json({ dryRun: true, subject: mail.subject, to: names(mail.to), cc: names(mail.cc), html: mail.html });
+          }
+          // Never retried here: a timeout after the provider accepted would send it twice.
+          const noAddr = (s) => String(s || '').replace(/[^\s<>"'(),;:]+@[^\s<>"'(),;:]+/g, '[address]');
+          let r, j;
+          try {
+            r = await fetch('https://api.resend.com/emails', {
+              method: 'POST',
+              headers: { Authorization: 'Bearer ' + process.env.RESEND_API_KEY, 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                from: 'The Pool <pool@civicscope.io>', reply_to: 'keith@anchoradvisorsnorth.com',
+                to: mail.to.map(p => p.email),
+                ...(mail.cc.length ? { cc: mail.cc.map(p => p.email) } : {}),
+                subject: mail.subject, html: mail.html,
+              }),
+            });
+            j = await r.json().catch(() => ({}));
+          } catch (e) {
+            return res.status(502).json({ error: 'mail provider unreachable: ' + noAddr(e.message) });
+          }
+          if (!r.ok || !j.id) return res.status(502).json({ error: 'mail provider refused: ' + noAddr(j.message || j.error || ('HTTP ' + r.status)) });
+          return res.status(200).json({ sent: true, id: j.id, to: names(mail.to), cc: names(mail.cc) });
+        }
+
         if (action === 'finalize_week') {
           const slug = cleanSlug(req.body.slug);
           const row = await getRow(slug);
@@ -1787,7 +1872,7 @@ export default async function handler(req, res) {
         if (req.headers['x-cron-secret'] !== process.env.CRON_SECRET) {
           return res.status(403).json({ error: 'forbidden' });
         }
-        const season = String(req.body.season || new Date().getFullYear());
+        const season = String(req.body.season || poolSeason());   // an explicit season still wins
         const r = await sb(`football_pools?slug=like.${season}-*&select=slug,data&order=slug.asc`);
         const rows = (await r.json()) || [];
         /* A gateway error body is an object, not an array — that was the "rows.filter is not a

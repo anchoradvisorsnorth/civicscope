@@ -176,7 +176,7 @@
            (the week after the last finished one), and the two loader boxes are loader-only,
            prefilled from ESPN's own calendar for the coming weekend. -->
       <div class="row">
-        <label>Pool week <input class="sm" id="poolweek" type="number" value="1" min="1" max="18" oninput="onWeekIdentChange()"></label>
+        <label>Pool week <input class="sm" id="poolweek" type="number" value="1" min="1" max="19" oninput="onWeekIdentChange()"></label>
         <label>Season <input class="sm" id="season" type="number" value="2026" oninput="onWeekIdentChange()"></label>
         <label>Type <select id="seasontype" onchange="onTypeChange()">
           <option value="1">Preseason</option>
@@ -772,7 +772,8 @@ async function loadGames(league){
 /* The NFL preseason the crew plays is weeks 1–3; the Hall of Fame game is 0 here, NOT 1, because
    this box holds the POOL's week number and loadGames() translates it to ESPN's. It used to allow
    1–4 (ESPN's own range) with no translation, which is exactly how "preseason week 1" served the
-   Hall of Fame game. Regular season 1–18, postseason 1–5. */
+   Hall of Fame game. Regular season: pool weeks 1–19, NFL weeks 1–18 (pool week N = NFL week N−1,
+   so NFL week 18 is pool week 19 — 2026-12-16). Postseason 1–5. */
 /* ONE FUNCTION OWNS THE WEEK'S IDENTITY. Season + type + week number → the slug and the label,
    everywhere, always the same way. Nothing else may invent one. */
 function weekIdent(){
@@ -825,12 +826,14 @@ function onWeekIdentChange(){
   syncSlateStateForSlug();
 }
 /* The pool-week box and the NFL loader box share one range per season type: preseason 0–3
-   (0 = Hall of Fame), regular 1–18, postseason 1–5. */
+   (0 = Hall of Fame), postseason 1–5. Regular is the one place they differ (2026-12-16): the pool
+   counts from college's opening weekend, one ahead of the NFL, so NFL week 18 is pool week 19 —
+   pool box 1–19, NFL box 1–18. With one shared 18 the season's last week could not be built. */
 function applyTypeRanges(t){
   for(const id of ['poolweek','nflweek']){
     const el=document.getElementById(id);
     el.min = t==='1' ? 0 : 1;
-    el.max = t==='1' ? 3 : (t==='3' ? 5 : 18);
+    el.max = t==='1' ? 3 : (t==='3' ? 5 : (id==='poolweek' ? 19 : 18));
     if(+el.value > +el.max) el.value = el.max;
     if(+el.value < +el.min) el.value = el.min;
   }
@@ -1300,13 +1303,14 @@ async function forceFinalize(s){
   }catch(e){}
 }
 /* THE WEEK AFTER THE LAST ONE BUILT. Read from the week list (`?list=<season>`), regular-season
-   rows only: the highest `YYYY-wNN` plus one, capped at 18. Null when the season has no regular
-   week yet (nothing to count from) or is at 18 (nothing after it — the postseason is a choice the
-   commissioner makes with the Type box, not something to guess). */
+   rows only: the highest `YYYY-wNN` plus one, capped at 19 — pool week 19 is NFL week 18, the last
+   regular week (2026-12-16; this was 18, which would have stopped the season a week short). Null
+   when the season has no regular week yet (nothing to count from) or is at 19 (nothing after it —
+   the postseason is a choice the commissioner makes with the Type box, not something to guess). */
 function nextRegularWeek(){
   const nums=weekIndex.map(w=>{const m=/^\d{4}-w(\d+)$/.exec(String(w.slug||''));return m?+m[1]:0;});
   const max=nums.length?Math.max(...nums):0;
-  if(!max||max>=18)return null;
+  if(!max||max>=19)return null;
   return max+1;
 }
 /* WHICH ESPN WEEK COVERS A GIVEN MOMENT. ESPN publishes its calendar in every scoreboard
@@ -1379,11 +1383,24 @@ async function primeLoaderWeeks(){
    to find the bowls left an empty `2026-post5` row beside Mike's Week 16 draft; two unfinished
    weeks meant neither opened and the page fell to "Week 17 · not built yet". Unlocked rows with no
    games are ignored here — but only when another unfinished week is locked or has games, so a
-   week the commissioner deliberately emptied still opens when it is the only one. */
+   week the commissioner deliberately emptied still opens when it is the only one.
+   ⛔ …AND AN EMPTY ROW OF ANOTHER KIND IS NOT THE NEXT WEEK (2026-12-16, same day). Once Week 16
+   is final and Week 17 not yet built, the empty `2026-post5` is the only unfinished row, and the
+   rule above alone would open Postseason Week 5 instead of falling through to Week 17. So in that
+   fallback an empty row counts only if its kind (w / pre / post) matches the most recently played
+   finished week (latest deadline). With no finished week at all, every empty row still counts. */
+function slugKind(s){
+  const m=/^\d{4}-(w|pre|post)\d+$/.exec(String(s||''));return m?m[1]:null;
+}
 function bootTarget(weeks){
-  const unfinished=(weeks||[]).filter(w=>!w.finalized);
+  const all=weeks||[];
+  const unfinished=all.filter(w=>!w.finalized);
   const real=unfinished.filter(w=>w.slateLocked||+w.games>0);
-  const open=real.length?real:unfinished;
+  let open=real;
+  if(!real.length){
+    const done=all.filter(w=>w.finalized).sort((a,b)=>(Date.parse(b.deadline)||0)-(Date.parse(a.deadline)||0));
+    open=done.length?unfinished.filter(w=>slugKind(w.slug)===slugKind(done[0].slug)):unfinished;
+  }
   const locked=open.filter(w=>w.slateLocked);
   return open.length===1?open[0]:(locked.length===1?locked[0]:null);
 }
