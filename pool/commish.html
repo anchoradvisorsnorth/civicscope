@@ -186,7 +186,7 @@
       </div>
       <div class="row">
         <label>NFL week <input class="sm" id="nflweek" type="number" value="1" min="1" max="18"></label>
-        <label>College week <input class="sm" id="cfbweek" type="number" value="1" min="1" max="16"></label>
+        <label>College week <input class="sm" id="cfbweek" type="number" value="1" min="1" max="22"></label>
         <button class="btn gray" onclick="loadGames('nfl')">Load NFL games</button>
         <button class="btn gray" onclick="loadGames('cfb')">Load college games</button>
       </div>
@@ -640,6 +640,36 @@ function resolveEspnWeek(j,stype,poolWk){
     return hit?{week:String(hit.value),label:String(hit.label||hit.alternateLabel||'')}:null;
   }catch(e){return null;}
 }
+/* ⛔ COLLEGE WEEKS AFTER THE REGULAR SEASON ARE BOWL WEEKS (Mike, 2026-12-16: "Load college games"
+   for Week 16 came back empty, and the weekend line said it couldn't read ESPN's calendar). ESPN's
+   college regular season stops at its last "Week N" entry (Week 15 in 2026); from there every game
+   is season type 3 — one "Bowls" entry running into late January, plus the CFP. Asking for regular
+   week 16 is a valid request with no games in it. Switching Type to Postseason found the bowls, but
+   Type is part of the pool week's identity, so it moved him into a different, empty week
+   (`2026-post5`) and cleared his editor.
+   So a college week past the last regular "Week N" is read as a slice of the bowl list, with Type
+   left on Regular: the pool week after week L starts the day after week L's START plus seven days
+   per week beyond it, and runs seven days (Tuesday through Monday night). Week L's own endDate is
+   not used — ESPN ends Week 15 a day short. No week number or date is written here; all of it
+   comes from the calendar ESPN sends with every scoreboard answer. Null = not a bowl week. */
+function cfbBowlWindow(j,wk){
+  try{
+    const n=+wk; if(!Number.isInteger(n))return null;
+    const cal=(((j&&j.leagues)||[])[0]||{}).calendar||[];
+    const reg=cal.find(c=>String(c.value)==='2'), post=cal.find(c=>String(c.value)==='3');
+    let L=0,S=NaN;
+    for(const e of (reg&&reg.entries)||[]){
+      const m=/^\s*week\s*(\d+)\s*$/i.exec(String(e.label||e.alternateLabel||''));
+      if(m&&+m[1]>L&&!isNaN(Date.parse(e.startDate))){L=+m[1];S=Date.parse(e.startDate);}
+    }
+    if(!L||n<=L)return null;
+    const pe=(post&&post.entries)||[];
+    const bowl=pe.find(e=>/bowl/i.test(String(e.label||e.alternateLabel||'')))||pe[0];
+    if(!bowl)return null;
+    const DAY=864e5, lo=S+(n-L)*7*DAY+DAY;
+    return {lo,hi:lo+7*DAY,value:String(bowl.value)};
+  }catch(e){return null;}
+}
 async function loadGames(league){
   const wk=document.getElementById(league==='nfl'?'nflweek':'cfbweek').value;
   const season=document.getElementById('season').value;
@@ -659,6 +689,27 @@ async function loadGames(league){
     if(r){
       derived=true; espnLabel=r.label;
       if(r.week!==askedWeek){ askedWeek=r.week; j=await(await fetch(espnUrl(askedWeek),{cache:'no-store'})).json(); }
+    }
+    /* A COLLEGE WEEK PAST THE REGULAR SEASON (2026-12-16) — see cfbBowlWindow. The first answer
+       still carries ESPN's whole calendar, so it names the bowl entry; ask for that and keep only
+       this pool week's seven days. A game that has already kicked off is left out: adding one would
+       put the slate's deadline in the past. Every other path (NFL, regular weeks, preseason, Type
+       Postseason) never enters here. */
+    let bowl=null, bowlStarted=0;
+    if(league==='cfb'&&stype==='2'){
+      const bw=cfbBowlWindow(j,wk);
+      if(bw){
+        const jb=await(await fetch(SB.cfb+'?seasontype=3&week='+bw.value+'&dates='+season+'&groups=80',{cache:'no-store'})).json();
+        const inWin=(jb.events||[]).filter(e=>{
+          const c=e&&(e.competitions||[])[0], cs=(c&&c.competitors)||[];
+          if(!cs.some(x=>x&&x.homeAway==='home'&&x.team)||!cs.some(x=>x&&x.homeAway==='away'&&x.team))return false;
+          const t=Date.parse(e.date); return t>=bw.lo&&t<bw.hi;
+        });
+        const state=e=>{const s=e.status||(e.competitions[0]||{}).status; return s&&s.type&&s.type.state;};
+        const fresh=inWin.filter(e=>{const s=state(e); return !s||s==='pre';});
+        bowlStarted=inWin.length-fresh.length;
+        bowl=bw; j=Object.assign({},jb,{events:fresh});
+      }
     }
     /* (History: a Monday-exclusion filter used to REASSIGN this, and as a const it threw on every
        load — the try/catch hid it as "Load failed: …". The filter is gone since 2026-11-23.) */
@@ -697,7 +748,17 @@ async function loadGames(league){
     const span=dates.length?(dfmt(dates[0])+(dfmt(dates[0])!==dfmt(dates[dates.length-1])?'–'+dfmt(dates[dates.length-1]):'')):'';
     const asked=`${tname} week ${wk}`+(askedWeek!==String(wk)||espnLabel
       ? ` <span class="muted">(ESPN wk ${askedWeek}${espnLabel?' — '+esc(espnLabel):''}${derived?'':', offset assumed — ESPN sent no calendar'})</span>` : '');
-    if(!evs.length){
+    /* The bowl line says what it is in plain words — a bowl week, which dates, how many were left
+       out for having started — so Mike can see it is the week he meant before he saves anything. */
+    if(bowl){
+      const left=bowlStarted?` ${bowlStarted} game${bowlStarted===1?' has':'s have'} already started and ${bowlStarted===1?'was':'were'} left out.`:'';
+      const range=dfmt(bowl.lo)+'–'+dfmt(bowl.hi-864e5);
+      const priced=evs.filter(g=>g.line!=null).length, unpriced=evs.length-priced;
+      document.getElementById('loadstat').innerHTML=evs.length
+        ? `${evs.length} college bowl game${evs.length===1?'':'s'} loaded for Week ${esc(wk)}`+(span?' · <b>'+span+'</b>':'')
+          +` (${priced} with live spreads${unpriced?', '+unpriced+' unpriced — use PK':''}).`+left
+        : `<b style="color:#b42318">No bowl games are left to play</b> for Week ${esc(wk)} (${range}).`+left;
+    } else if(!evs.length){
       document.getElementById('loadstat').innerHTML=
         `<b style="color:#b42318">ESPN returned no ${league.toUpperCase()} games</b> for ${asked}, ${season}`
         +`. Check the week number and Type, or try an adjacent week.`;
@@ -779,6 +840,12 @@ function onTypeChange(){
   applyTypeRanges(t);
   if(t==='1'){
     document.getElementById('loadstat').innerHTML='Preseason weeks are <b>1–3</b> as the pool counts them (0 = the Hall of Fame game). ESPN numbers them one higher — that is translated for you, and the line above the games will name the week it served. Spreads are thin this early: use <b>PK all unpriced</b> or the manual spread box.';
+  }
+  /* Type is part of the week's identity (2026-12-16): Postseason is a different pool week, and
+     switching to it to find the bowls is what moved Mike off his Week 16 draft into an empty one.
+     Bowl games for the week being built load with Type on Regular (cfbBowlWindow). */
+  if(t==='3'){
+    document.getElementById('loadstat').innerHTML='Postseason starts a <b>SEPARATE pool week</b>, not the one you were building. College bowl games for the current week load with Type on <b>Regular</b>: set the College week box and Load college games.';
   }
   onWeekIdentChange();
 }
@@ -1290,13 +1357,35 @@ async function primeLoaderWeeks(){
   for(const [lg,at,box,name] of [['nfl',sun,'nflweek','NFL'],['cfb',sat,'cfbweek','College']]){
     try{
       const j=await(await fetch(SB[lg]+'?dates='+season+(lg==='cfb'?'&groups=80':''),{cache:'no-store'})).json();
-      const r=weekFromCalendar(j,'2',at);
+      let r=weekFromCalendar(j,'2',at), note='';
+      /* Past the last regular college week no "Week N" entry covers the Saturday, and that is
+         not a failed read (2026-12-16): it is a bowl week. Find the college week whose bowl
+         window holds the Saturday (cfbBowlWindow), up to the box's own limit. */
+      if(!r&&lg==='cfb'){
+        const t=Date.parse(at), top=+document.getElementById(box).max||22;
+        for(let w=1;w<=top&&!r;w++){ const bw=cfbBowlWindow(j,w); if(bw&&bw.lo<=t&&t<bw.hi){ r={week:String(w)}; note=' (bowl games)'; } }
+      }
       if(!r)throw new Error('no calendar entry covers '+at);
       document.getElementById(box).value=r.week;
-      out.push(`${name} week ${r.week}`);
+      out.push(`${name} week ${r.week}${note}`);
     }catch(e){ anyFail=true; out.push(`${name} week: couldn't read ESPN's calendar — check the box`); }
   }
   if(el)el.innerHTML=`This weekend (${fmt(sat)}–${fmt(sun)}): <b>${out.join(' · ')}</b>.`+(anyFail?'':' Boxes are set — just Load.');
+}
+/* WHICH UNFINISHED WEEK THE PAGE OPENS ON. One unfinished week is the normal case and there is no
+   ambiguity about which one matters. With several, prefer the single locked one; if that is still
+   ambiguous, leave the controls alone rather than guessing — §4 lists them all and `open` is one tap.
+   ⛔ AN EMPTY, UNLOCKED WEEK IS NOT A WEEK IN PROGRESS (2026-12-16). Switching Type to Postseason
+   to find the bowls left an empty `2026-post5` row beside Mike's Week 16 draft; two unfinished
+   weeks meant neither opened and the page fell to "Week 17 · not built yet". Unlocked rows with no
+   games are ignored here — but only when another unfinished week is locked or has games, so a
+   week the commissioner deliberately emptied still opens when it is the only one. */
+function bootTarget(weeks){
+  const unfinished=(weeks||[]).filter(w=>!w.finalized);
+  const real=unfinished.filter(w=>w.slateLocked||+w.games>0);
+  const open=real.length?real:unfinished;
+  const locked=open.filter(w=>w.slateLocked);
+  return open.length===1?open[0]:(locked.length===1?locked[0]:null);
 }
 /* BOOT ORDER MATTERS. The week list has to land before §3 can know what it is looking at, and the
    page must open on the state of the pool rather than on whatever slug the default controls spell
@@ -1307,11 +1396,7 @@ async function boot(){
   renderSlate();
   await listWeeks();
   if(!weekIndexLoaded)return;                       // list failed; §4 already says so
-  const open=weekIndex.filter(w=>!w.finalized);
-  /* One unfinished week is the normal case and there is no ambiguity about which one matters.
-     With several, prefer the single locked one; if that is still ambiguous, leave the controls
-     alone rather than guessing — §4 lists them all and `open` is one tap. */
-  const target=open.length===1?open[0]:(open.filter(w=>w.slateLocked).length===1?open.filter(w=>w.slateLocked)[0]:null);
+  const target=bootTarget(weekIndex);
   if(target)await openWeek(target.slug,true);
   else{
     builderOpen=true;                               // nothing to show: the builder IS the page

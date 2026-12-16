@@ -128,7 +128,10 @@ async function currentWeek(){
    week · he built it but has not locked it · the week locked and the deadline has already passed.
    Say which one, and say what happens next. */
 function noSlateMessage(){
-  const drafts=weekRows.filter(w=>!w.slateLocked&&!w.finalized);
+  /* A draft with no games is not a week being built (2026-12-16): switching the commissioner page's
+     Type to Postseason left an empty `2026-post5` row, and it must not tell the group a week is
+     "still being built" on its own. */
+  const drafts=weekRows.filter(w=>!w.slateLocked&&!w.finalized&&+w.games>0);
   const closed=weekRows.filter(w=>w.slateLocked&&!w.finalized&&w.deadline&&Date.now()>=Date.parse(w.deadline));
   if(closed.length){
     const w=closed[closed.length-1];

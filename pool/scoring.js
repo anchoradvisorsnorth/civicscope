@@ -56,7 +56,9 @@ function slateWindow(games) {
   return { lo: day0(Math.min(...ds)) - DAY, hi: day0(Math.max(...ds)) + 3 * DAY };
 }
 function dayList(games) {
-  const ds = games.map(g => new Date(g.date)).filter(d => !isNaN(d));
+  // A game with no date is skipped first (2026-12-16): `new Date(null)` is 1970-01-01, a valid
+  // date, so it would pass the isNaN filter and walk about 20,000 days from 1970 to the slate.
+  const ds = games.filter(g => g && g.date).map(g => new Date(g.date)).filter(d => !isNaN(d));
   if (!ds.length) return [];
   const f = d => d.toISOString().slice(0, 10).replace(/-/g, '');
   const min = new Date(Math.min(...ds)), max = new Date(Math.max(...ds));

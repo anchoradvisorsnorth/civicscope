@@ -10,7 +10,7 @@
 const CODE = () => process.env.FOOTBALL_POOL_CODE;
 // Bump on every change to this file — GET ?ver=1 returns it, so the LIVE function build is verifiable
 // (the Vercel webhook has served stale function builds before; see CLAUDE.md deploy gotcha 2026-07-16).
-const VER = '3.24.0-game-by-id';  // college day reads add seasontype=2, off-window events dropped, unreturned games read by ESPN id (Army-Navy, 2026-12-13)
+const VER = '3.25.0-bowl-weeks';  // lock reminder counts an empty unlocked week as not built; dayList skips games with no date (2026-12-16)
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -691,7 +691,9 @@ export default async function handler(req, res) {
      only a non-200 or a dropped connection lands in `notes`. Mirrors dayList()/liveScores() in
      pool/scoring.js exactly. */
   const dayList = (games) => {
-    const ds = games.map(g => new Date(g.date)).filter(d => !isNaN(d));
+    // A game with no date is skipped first (2026-12-16): `new Date(null)` is 1970-01-01, a valid
+    // date, so it would pass the isNaN filter and walk about 20,000 days from 1970 to the slate.
+    const ds = games.filter(g => g && g.date).map(g => new Date(g.date)).filter(d => !isNaN(d));
     if (!ds.length) return [];
     const f = (d) => d.toISOString().slice(0, 10).replace(/-/g, '');
     const min = new Date(Math.min(...ds)), max = new Date(Math.max(...ds));
@@ -1087,6 +1089,30 @@ export default async function handler(req, res) {
         const p = etParts(new Date());
         return p.weekday === weekday && p.hour === hour;
       };
+      /* Retimed 2026-08-09 to 3 hours before the BUILD deadline (Thursday 09:30 ET), per Keith:
+         "remind Mike 3 hours before slate is due via text if he has not already locked." The
+         copy names the deadline, because a nudge that does not say when something is due is
+         just noise. Null = a slate is already locked, nothing to say.
+         ⛔ AN EMPTY, UNLOCKED WEEK IS NOT BUILT (2026-12-16). Switching the commissioner page's Type
+         to Postseason left an empty `2026-post5` row. Counted as a draft it would either nudge
+         "is built (0 games)" or hide the real draft beside it, so it counts as not built: with
+         only such rows the "no week is built yet" message goes; a locked week beside one stays
+         silent; a real draft beside one is the week named. Pure, so the gate can run it. */
+      const lockReminderMessage = (rows) => {
+        const weeks = (rows || []).filter(r => /^\d{4}-(w\d+|pre\d+|post\d+)$/.test(r.slug));
+        const open = weeks.filter(w => !w.data?.finalized
+          && (w.data?.slateLocked || (w.data?.games || []).length > 0));
+        const unlocked = open.filter(w => !w.data?.slateLocked);
+        if (unlocked.length) {
+          const w = unlocked[0];
+          const n = (w.data?.games || []).length;
+          return `The Pool: ${w.data?.label || w.slug} is built (${n} game${n === 1 ? '' : 's'}) but NOT locked — it is due by 9:30 this morning. Lock it so the group can pick: app.civicscope.io/pool/commish`;
+        }
+        if (!open.length) {
+          return `The Pool: no week is built yet and the slate is due by 9:30 this morning. Build and lock it at app.civicscope.io/pool/commish`;
+        }
+        return null;
+      };
       if (action === 'lock_reminder') {
         if (req.headers['x-cron-secret'] !== process.env.CRON_SECRET) {
           return res.status(401).json({ error: 'unauthorized' });
@@ -1098,22 +1124,7 @@ export default async function handler(req, res) {
         const season = new Date().getFullYear();
         const lr = await sb(`football_pools?slug=like.${season}-*&select=slug,data&order=slug.desc`);
         const rows = lr.ok ? await lr.json() : [];
-        const weeks = rows.filter(r => /^\d{4}-(w\d+|pre\d+|post\d+)$/.test(r.slug));
-        const open = weeks.filter(w => !w.data?.finalized);
-        const unlocked = open.filter(w => !w.data?.slateLocked);
-
-        /* Retimed 2026-08-09 to 3 hours before the BUILD deadline (Thursday 09:30 ET), per Keith:
-           "remind Mike 3 hours before slate is due via text if he has not already locked." The
-           copy names the deadline, because a nudge that does not say when something is due is
-           just noise. */
-        let msg = null;
-        if (unlocked.length) {
-          const w = unlocked[0];
-          const n = (w.data?.games || []).length;
-          msg = `The Pool: ${w.data?.label || w.slug} is built (${n} game${n === 1 ? '' : 's'}) but NOT locked — it is due by 9:30 this morning. Lock it so the group can pick: app.civicscope.io/pool/commish`;
-        } else if (!open.length) {
-          msg = `The Pool: no week is built yet and the slate is due by 9:30 this morning. Build and lock it at app.civicscope.io/pool/commish`;
-        }
+        const msg = lockReminderMessage(rows);
         if (!msg) return res.status(200).json({ nudged: false, reason: 'a slate is already locked' });
 
         // Goes to the COMMISSIONER — the person who can actually act on it.
