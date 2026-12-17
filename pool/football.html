@@ -565,7 +565,8 @@ let timer=null;
 async function load(){
   const season=new Date().getFullYear();
   weeks=await(await fetch(API+'?list='+season,{cache:'no-store'})).json();
-  if(!weeks.length&&new Date().getMonth()<2) weeks=await(await fetch(API+'?list='+(season-1),{cache:'no-store'})).json();
+  // No weeks this year yet = last season, in any month (2026-12-16; was Jan–Feb only). Never on a failed read.
+  if(Array.isArray(weeks)&&!weeks.length) weeks=await(await fetch(API+'?list='+(season-1),{cache:'no-store'})).json();
   renderSeason();
   if(!weeks.length){document.getElementById('content').innerHTML='<div class="note">⏳ No weeks yet — the commissioner builds the first slate at /football/commish.</div>';document.getElementById('status').textContent='No slate yet';return;}
   /* Which week IS this week — kept separately from what is being viewed, so a `?week=` link can

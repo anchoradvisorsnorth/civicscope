@@ -117,7 +117,8 @@ let weekRows=[];
 async function currentWeek(){
   const season=new Date().getFullYear();
   let rows=await(await fetch(API+'?list='+season,{cache:'no-store'})).json();
-  if(!rows.length&&new Date().getMonth()<2) rows=await(await fetch(API+'?list='+(season-1),{cache:'no-store'})).json();
+  // No weeks this year yet = last season, in any month (2026-12-16; was Jan–Feb only). Never on a failed read.
+  if(Array.isArray(rows)&&!rows.length) rows=await(await fetch(API+'?list='+(season-1),{cache:'no-store'})).json();
   weekRows=rows||[];                                   // kept so the empty state can say WHY
   const live=rows.filter(w=>w.slateLocked&&!w.finalized&&(!w.deadline||Date.now()<Date.parse(w.deadline)));
   return live.length?live[live.length-1].slug:null;

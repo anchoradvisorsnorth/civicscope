@@ -153,7 +153,10 @@ const esc=s=>String(s??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt
   try{
     const season=new Date().getFullYear();
     let weeks=await(await fetch('/api/football-pool?list='+season,{cache:'no-store'})).json();
-    if((!Array.isArray(weeks)||!weeks.length)&&new Date().getMonth()<2)
+    /* NO WEEKS THIS YEAR YET = LAST SEASON, IN ANY MONTH (2026-12-16). This was January and February
+       only, so from March 1 the finished season's standings would have vanished until the next
+       season's first week. Only a real empty list falls back, never a failed read. */
+    if(Array.isArray(weeks)&&!weeks.length)
       weeks=await(await fetch('/api/football-pool?list='+(season-1),{cache:'no-store'})).json();
     /* ⛔ AN EMPTY SEASON LEFT THIS CARD READING "Loading the season…" FOREVER (2026-08-29).
        This used to `return`, on the reasoning that a dead API should leave the served copy
