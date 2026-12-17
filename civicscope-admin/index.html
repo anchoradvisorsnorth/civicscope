@@ -4,6 +4,12 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>CivicScope — Admin</title>
+<!-- civicscope-admin v1.0.1-admin (2026-12-17, review WF-06 + WF-16): the Water tab keeps only the
+     answer to the latest town request; while a town is loading, or after its load failed, the tab
+     shows no other town's data and every Water control is off; every Water save first checks that
+     the town on screen is the town selected. The supply's "active" box is labelled for what it does:
+     it switches the monthly reminder, and readings are accepted either way.
+     v1.0.0-admin (2026-12-14): trimmed, cost-tool buttons removed, history kept. -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@300;400;500;600&family=IBM+Plex+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -691,7 +697,7 @@
       <a class="btn-open" href="https://app.civicscope.io/water?wssn=01310" target="_blank">↗ Centreville crew tablet</a>
       <a class="btn-open" href="https://civicscope.io/water/review" target="_blank">↗ OIC review</a>
       <a class="btn-open" id="water-townadmin-link" href="https://www.civicscope.io/water/admin" target="_blank">↗ Town admin page</a>
-      <button class="btn" onclick="loadWater()">↺ Reload</button>
+      <button class="btn" id="water-reload" onclick="loadWater()">↺ Reload</button>
     </div>
 
     <div class="section-label">Is the plant being logged here, or still on paper?</div>
@@ -1409,13 +1415,96 @@ async function loadUsage() {
 }
 
 /* ══ WATER ══════════════════════════════════════════════════════════════════════════════════ */
-let waterState = { loaded: false, data: null };
+/* ⛔ ONE TOWN ON SCREEN, AND IT IS THE SELECTED ONE (2026-12-17, review WF-06). Switching B then C
+   used to let B's late answer land after C's, so the selector said C while the forms, the save
+   buttons and `waterState.data.supply.id` were B — and a save went to B. A failed switch left the
+   previous town's controls live under the new town's name. Now:
+   - every load takes a number (`seq`); an answer that is not the latest request's is dropped;
+   - an answer for a town other than the one asked for is treated as a failed load;
+   - from the moment a load starts until the latest one renders, every Water control except the
+     town selector and Reload is off; a switch to another town, or any failed load, also clears
+     every Water section, so no other town's figures stay on screen;
+   - every Water write calls waterWriteOk() first, which refuses unless the rendered town is the
+     selected town and nothing is loading. */
+let waterState = { loaded: false, data: null, seq: 0, loading: false, renderedWssn: null };
+const WATER_SECTIONS = ['water-months', 'water-supply-form', 'water-operators', 'water-sites', 'water-people',
+  'water-adminlog', 'water-eps', 'water-feeds', 'water-filings', 'water-reminders'];
+
+function waterSelectedLabel() {
+  const sel = document.getElementById('water-supply');
+  const opt = sel && sel.selectedOptions && sel.selectedOptions[0];
+  return opt ? opt.textContent : (sel && sel.value) || 'the selected supply';
+}
+
+/* Turn every Water control off (busy) or back on. The town selector and Reload always stay usable,
+   so the owner can always move away from a town that will not load. Only controls this function
+   turned off are turned back on: the fixed WSSN and template boxes stay disabled. */
+function setWaterControls(on) {
+  const panel = document.getElementById('panel-water');
+  if (!panel) return;
+  for (const el of panel.querySelectorAll('input, select, button, textarea')) {
+    if (el.id === 'water-supply' || el.id === 'water-reload') continue;
+    if (!on) { if (!el.disabled) { el.disabled = true; el.dataset.wbusy = '1'; } }
+    else if (el.dataset.wbusy) { el.disabled = false; delete el.dataset.wbusy; }
+  }
+}
+
+function clearWaterSections(html) {
+  for (const id of WATER_SECTIONS) {
+    const el = document.getElementById(id);
+    if (el) el.innerHTML = html(id);
+  }
+}
+
+/* The one gate in front of every Water-tab write. `msgId` is where the refusal is shown. */
+function waterWriteOk(msgId, rowTable, rowId) {
+  const sel = document.getElementById('water-supply');
+  const d = waterState.data;
+  let why = null;
+  if (waterState.loading) why = 'the page is still loading ' + waterSelectedLabel() + '.';
+  else if (!d || !d.supply) why = 'no supply is loaded on this page.';
+  else if (!sel || sel.value !== d.supply.wssn || waterState.renderedWssn !== d.supply.wssn)
+    why = 'the page is showing ' + d.supply.name + ' (WSSN ' + d.supply.wssn + ') but ' + waterSelectedLabel() + ' is selected.';
+  else if (rowTable && !(d[rowTable] || []).some(r => r.id === rowId))
+    why = 'that row does not belong to ' + d.supply.name + '.';
+  if (why) {
+    const msg = 'Not saved: ' + why + ' Wait for the selected supply to load, or press Reload, and try again.';
+    if (document.getElementById(msgId)) flash(msgId, msg, false); else alert(msg);
+    return false;
+  }
+  return true;
+}
 
 async function loadWater() {
   waterState.loaded = true;
   const sel = document.getElementById('water-supply');
+  const wanted = sel?.value || '';
+  const seq = ++waterState.seq;
+  waterState.loading = true;
+  setWaterControls(false);
+  const link = document.getElementById('water-townadmin-link');
+  if (link && wanted) link.href = 'https://www.civicscope.io/water/admin?wssn=' + encodeURIComponent(wanted);
+  // A message about an earlier town or an earlier attempt must not outlive it (the Supply card's
+  // message sits outside the sections that are redrawn).
+  const saveMsg = document.getElementById('water-save-msg');
+  if (saveMsg) saveMsg.textContent = '';
+  // A different town than the one on screen (or nothing rendered yet after a switch): take the old
+  // town's figures down now, not on arrival, and name the town actually being loaded.
+  if (wanted !== waterState.renderedWssn && (waterState.renderedWssn !== null || waterState.data === null && sel.dataset.filled)) {
+    waterState.data = null; waterState.renderedWssn = null;
+    const label = esc(waterSelectedLabel());
+    clearWaterSections(id => id === 'water-months'
+      ? `<div class="empty-state">Loading ${label}…</div>`
+      : '<div class="empty-state" style="padding:16px">Loading…</div>');
+    setWaterControls(false);
+  }
   try {
-    const w = await sbAction('water_state', { wssn: sel?.value || '' });
+    const w = await sbAction('water_state', { wssn: wanted });
+    if (seq !== waterState.seq) return;   // a later request owns the page; this answer is stale
+    if (!w || !w.supply || (wanted && w.supply.wssn !== wanted)) {
+      throw new Error('the server answered for ' + (w && w.supply ? 'a different supply (WSSN ' + w.supply.wssn + ')' : 'no supply')
+        + ', not for the supply selected');
+    }
     waterState.data = w;
     if (!sel.dataset.filled) {
       sel.innerHTML = w.supplies.map(s =>
@@ -1430,9 +1519,19 @@ async function loadWater() {
     renderWaterSites(w);
     renderWaterFilings(w);
     renderWaterPeople(w);
+    waterState.renderedWssn = w.supply.wssn;
+    waterState.loading = false;
+    setWaterControls(true);
   } catch (e) {
-    document.getElementById('water-months').innerHTML =
-      `<div class="empty-state" style="color:var(--danger)">${esc(e.message)}</div>`;
+    if (seq !== waterState.seq) return;   // a later request owns the page
+    // Failed: show nothing of any town, and keep every Water control off until a load succeeds.
+    waterState.data = null; waterState.renderedWssn = null; waterState.loading = false;
+    if (saveMsg) saveMsg.textContent = '';
+    const label = esc(waterSelectedLabel());
+    clearWaterSections(id => id === 'water-months'
+      ? `<div class="empty-state" style="color:var(--danger)">Could not load ${label}: ${esc(e.message)}. Nothing is shown and saving is off until it loads. Press ↺ Reload or pick the supply again.</div>`
+      : '<div class="empty-state" style="padding:16px">Not loaded.</div>');
+    setWaterControls(false);
   }
 }
 
@@ -1517,8 +1616,9 @@ function renderWaterSupply(w) {
     <div class="f"><label>Default bacti lab</label><input type="text" id="w-lab" value="${esc(s.lab_name || '')}"></div>
     <div class="f"><label>Minimum free chlorine</label><input type="number" step="0.01" id="w-mincl" value="${s.min_free_cl ?? ''}">
       <div class="hint">The distribution residual this supply watches. The tablet flags a reading below it.</div></div>
-    <div class="f wide"><label>Live</label>
-      <label class="chk" style="margin-top:6px"><input type="checkbox" id="w-active" ${s.active ? 'checked' : ''}> accept readings for this supply</label></div>
+    <div class="f wide"><label>Monthly reminder</label>
+      <label class="chk" style="margin-top:6px"><input type="checkbox" id="w-active" ${s.active ? 'checked' : ''}> Send the monthly report reminder for this supply</label>
+      <div class="hint">This only switches the reminder email on the 7th (it is stored as the supply's <code>active</code> flag). Readings are still accepted from the crew tablet and the office pages when it is off, so a new town's first round and first report can be entered before it is switched on.</div></div>
     <div class="f wide"><label>PIN at the well</label>
       <label class="chk" style="margin-top:6px"><input type="checkbox" id="w-requirepin" ${s.require_pin === true ? 'checked' : ''}> Require a PIN at the well</label>
       <div class="hint">When on, the tablet asks each operator for their PIN before a round, and the server refuses a record without it. It can only be switched on once every live operator below has a PIN.</div></div>
@@ -1537,6 +1637,7 @@ function waterErr(e) {
 }
 
 async function saveWaterSupply() {
+  if (!waterWriteOk('water-save-msg')) return;
   try {
     const payload = {
       name: val('w-name'), county: textOrNull('w-county'), state: val('w-state'),
@@ -1602,6 +1703,7 @@ function renderWaterEntryPoints(w) {
 }
 
 async function saveEp(id) {
+  if (!waterWriteOk('ep-save-msg', 'entryPoints', id)) return;
   try {
     await sbWrite('water_entry_points', {
       code: val(`ep-${id}-code`), label: val(`ep-${id}-label`),
@@ -1663,6 +1765,7 @@ function renderWaterOperators(w) {
 }
 
 async function saveOperator(id) {
+  if (!waterWriteOk('op-save-msg', 'operators', id)) return;
   const pin = val(`op-${id}-pin`);
   try {
     const payload = {
@@ -1677,7 +1780,9 @@ async function saveOperator(id) {
 }
 
 async function clearPin(id) {
+  if (!waterWriteOk('op-save-msg', 'operators', id)) return;
   if (!confirm('Clear this operator’s PIN? They will not be able to sign a round until a new one is set.')) return;
+  if (!waterWriteOk('op-save-msg', 'operators', id)) return;   // checked again after the dialog
   try {
     await sbWrite('water_operators', { pin: null }, id);
     flash('op-save-msg', 'PIN cleared');
@@ -1686,6 +1791,8 @@ async function clearPin(id) {
 }
 
 async function newOperator() {
+  if (!waterWriteOk('op-save-msg')) return;
+  const supplyId = waterState.data.supply.id;
   const name = prompt('Operator name?'); if (!name) return;
   const initials = prompt('Initials, as written in the paper "Done by" column?'); if (!initials) return;
   const pinRequired = waterState.data.supply.require_pin === true;
@@ -1693,9 +1800,12 @@ async function newOperator() {
     ? 'PIN, 4 to 8 digits (required: this supply asks for a PIN at the well):'
     : 'PIN, 4 to 8 digits (leave blank to set later):') || null;
   if (pinRequired && !pin) { flash('op-save-msg', 'This supply requires a PIN at the well, so a new operator needs one.', false); return; }
+  // checked again after the dialogs, and the supply must still be the one the dialogs were opened for
+  if (!waterWriteOk('op-save-msg')) return;
+  if (waterState.data.supply.id !== supplyId) { flash('op-save-msg', 'Not saved: the supply changed while the dialog was open.', false); return; }
   try {
     await sbWrite('water_operators', {
-      supply_id: waterState.data.supply.id, name: name.trim(),
+      supply_id: supplyId, name: name.trim(),
       initials: initials.trim().toUpperCase(), is_oic: false, active: true,
       ...(pin ? { pin } : {}),
     });
@@ -1721,6 +1831,7 @@ function renderWaterSites(w) {
 }
 
 async function saveSite(id) {
+  if (!waterWriteOk('st-save-msg', 'sites', id)) return;
   try {
     await sbWrite('water_sites', {
       name: val(`st-${id}-name`), kind: val(`st-${id}-kind`),
@@ -1731,12 +1842,17 @@ async function saveSite(id) {
 }
 
 async function newSite() {
+  if (!waterWriteOk('st-save-msg')) return;
+  const supplyId = waterState.data.supply.id;
   const name = prompt('Sampling site name (e.g. "125 W. Main St (Courthouse)")?'); if (!name) return;
   const kind = prompt('Kind — distribution / bacti_routine / bacti_other:', 'distribution');
   if (!kind) return;
+  // checked again after the dialogs, and the supply must still be the one the dialogs were opened for
+  if (!waterWriteOk('st-save-msg')) return;
+  if (waterState.data.supply.id !== supplyId) { flash('st-save-msg', 'Not saved: the supply changed while the dialog was open.', false); return; }
   try {
     await sbWrite('water_sites', {
-      supply_id: waterState.data.supply.id, name: name.trim(), kind: kind.trim(), active: true,
+      supply_id: supplyId, name: name.trim(), kind: kind.trim(), active: true,
     });
     waterState.loaded = false; loadWater();
   } catch (e) { flash('st-save-msg', e.message, false); }

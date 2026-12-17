@@ -40,7 +40,17 @@ export const config = { maxDuration: 30 };
 // generated workbook that is not withdrawn gets no reminder, exactly as a filed month gets none —
 // the report has been made; nagging about it is noise. Dry run still writes nothing; one supply's
 // failure is still its own result.
-export const VER = '1.2.0-morremind';
+// 1.3.0-morremind (2026-12-17):
+//  - review WF-15: `?force=1` no longer pretends to resend. On a period already sent, or claimed by a
+//    run still inside its two hours, it answers plainly that the period was already sent (or is being
+//    sent) and that force does not resend — in a real run and a dry run alike, writing nothing.
+//  - Keith, 2026-12-17: only a report generated AFTER the month ends stops that month's reminder; an
+//    early draft no longer silences it. The rule has one home, the SQL function
+//    `water_month_report_ready` (migration 108), asked with a GET exactly as api/water-ops.js asks
+//    `water_month_closed`. Anything but true or false is that supply's failure: nothing sent,
+//    nothing claimed, a non-200 answer. Never guessed in either direction.
+//  Everything else on the normal path is unchanged request for request.
+export const VER = '1.3.0-morremind';
 
 const SB_URL = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
 const SB_KEY = process.env.SUPABASE_SERVICE_KEY || '';
@@ -160,10 +170,18 @@ export default async function handler(req, res) {
 
   const q = req.query || {};
   const dry = q.dry === '1' || q.dry === 'true';
-  /* `?force=1` re-sends a period already marked sent. For testing the message itself, and for the
-     one case the idempotency guard cannot judge — she asks for it again. It is deliberately NOT
-     what a scheduler sends. */
+  /* ⛔ `?force=1` DOES NOT RESEND (2026-12-17, review WF-15). It was documented as re-sending a
+     period already marked sent, and it never could: it skipped the "already sent?" read and went
+     straight to the 'pending' claim, which the partial unique index (pending + sent, migration 074)
+     refuses for a period that already has a sent row — so the answer was "another run claimed this
+     period first" and no mail, while a dry run predicted "would send". An honest resend would need
+     its own auditable attempt and its own provider idempotency key; that is not built.
+     So force now runs exactly the normal checks and, when the period is already sent or freshly
+     claimed, says so in plain words and writes nothing (real and dry). Force therefore does nothing
+     a normal run does not do — it only labels the answer. It is kept so an existing caller gets
+     that plain answer instead of an unknown-parameter surprise. */
   const force = q.force === '1' || q.force === 'true';
+  const FORCE_NOTE = 'force does not resend: this period was already sent, and a second reminder needs its own audited attempt, which is not built';
 
   try {
     const now = etParts();
@@ -190,23 +208,34 @@ export default async function handler(req, res) {
         `&report_month=eq.${m}&superseded_at=is.null&select=id,submitted_date&limit=1`);
       if (filed && filed[0]) { out.push({ ...step, skipped: 'already filed', submitted: filed[0].submitted_date }); continue; }
 
-      // Already generated (a live, non-withdrawn workbook)? Same answer: the report exists (2026-11-17).
-      const generated = await sb(`water_mor_generations?supply_id=eq.${supply.id}&report_year=eq.${y}` +
-        `&report_month=eq.${m}&withdrawn_at=is.null&select=id,generated_at&order=generated_at.desc&limit=1`);
-      if (generated && generated[0]) { out.push({ ...step, skipped: 'already generated', generated_at: generated[0].generated_at }); continue; }
+      /* Already made the month's report? (2026-11-17; narrowed by Keith 2026-12-17.) Only a live,
+         non-withdrawn workbook generated on or after the 1st of the FOLLOWING month, in the plant's
+         time zone, counts: an early draft made while the month was still running does not stop the
+         reminder. ⛔ THE RULE IS ASKED, NEVER WORKED OUT HERE: `water_month_report_ready`
+         (migration 108) is its one home. An error or any answer other than true/false throws into
+         this supply's own failure result below: no mail, no claim, and the run answers non-200. */
+      const ready = await sb(`rpc/water_month_report_ready?p_supply=${encodeURIComponent(supply.id)}&p_year=${Number(y)}&p_month=${Number(m)}`);
+      if (ready !== true && ready !== false) {
+        throw new Error('the report-ready check (water_month_report_ready) did not answer true or false; nothing was sent or claimed for this supply');
+      }
+      if (ready === true) { out.push({ ...step, skipped: 'report already generated after the month ended' }); continue; }
 
-      if (!force) {
+      {
         const already = await sb(`water_mor_reminders?supply_id=eq.${supply.id}&report_year=eq.${y}` +
           `&report_month=eq.${m}&kind=eq.due-soon&outcome=in.(sent,pending)&select=id,sent_at,outcome&limit=1`);
         if (already && already[0] && already[0].outcome === 'sent') {
-          out.push({ ...step, skipped: 'already reminded', sent_at: already[0].sent_at }); continue;
+          out.push({ ...step, skipped: 'already reminded', sent_at: already[0].sent_at, ...(force ? { force: FORCE_NOTE } : {}) }); continue;
         }
         /* A 'pending' claim is a run that died between claiming and sending (Codex finding 18).
            Younger than two hours it may still be in flight — leave it. Older, it is abandoned:
            mark it failed so the unique index frees the period, and claim it again below. */
         if (already && already[0] && already[0].outcome === 'pending') {
           const ageMs = Date.now() - Date.parse(already[0].sent_at);
-          if (ageMs < 2 * 3600 * 1000) { out.push({ ...step, skipped: 'another run is sending this period' }); continue; }
+          if (ageMs < 2 * 3600 * 1000) {
+            out.push({ ...step, skipped: 'another run is sending this period',
+              ...(force ? { force: 'force does not resend: another run claimed this period less than two hours ago and may still be sending it' } : {}) });
+            continue;
+          }
           /* ⛔ A DRY RUN CHANGES NOTHING (Codex finding 9, 2026-11-17). This PATCH ran before the
              `dry` guard, so a preview flipped a pending claim to failed and freed its period. Dry
              mode now reports what it would recover and writes nothing. */

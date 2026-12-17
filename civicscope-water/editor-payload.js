@@ -109,3 +109,94 @@ export function readingPayload({ wssn, date, ep, vals, why, row = null, source =
     correction_reason: why || null,
   };
 }
+
+/* ── SAMPLES (2026-12-17, review WF-13) ───────────────────────────────────────────────────────────
+   The office editor's distribution and bacti requests now live here too, so the write-path gate drives
+   the page's own request through the real handler (the same discipline as readingPayload).
+
+   ⛔ A SITE NAME CAN BELONG TO TWO PLAN SITES. Setup allows "Hall" as both a distribution site and a
+   routine bacti site. The page used to resolve the typed name against the FIRST plan site of ANY kind,
+   so one of the two kinds got the other's id (and was refused), and a correction sent no id at all, so
+   the server saw two matches and refused it as ambiguous — a pending tablet sample at that site could
+   not be completed from the office. Now:
+     - a NEW sample resolves the typed name within the kind it is (distribution / routine-or-repeat
+       bacti / well or raw water);
+     - a CORRECTION sends the stored row's site_id — unless the person changed the site name, in which
+       case the new name wins and is resolved like a new sample's.
+   A name with no plan site of the right kind sends no id, exactly as before, and the server decides
+   (a single plan site of another kind is still refused there; an unplanned name is taken as typed). */
+
+// "Well 1" and "Well #1" are the same site — the rule the page and the server already share
+export const normName = (t) => String(t == null ? '' : t).replace(/#/g, ' ').trim().replace(/\s+/g, ' ').toLowerCase();
+
+/* The plan kind a sample belongs to: `kind` is the editor's 'dist' | 'bacti'; `sampleKind` the bacti
+   kind ('routine' | 'repeat' | 'other'). */
+export const planKindOf = (kind, sampleKind) => (kind === 'dist' ? 'distribution'
+  : String(sampleKind || 'routine') === 'other' ? 'bacti_other' : 'bacti_routine');
+
+/* The active plan site of kind `want` whose name matches, or null. With two of the same kind and name
+   the first is taken, which is what the page always did. */
+export function planSiteFor(sites, name, want) {
+  const n = normName(name);
+  if (!n) return null;
+  return (sites || []).find((x) => x.active !== false && x.kind === want && normName(x.name) === n) || null;
+}
+
+/* For a NEW bacti sample: the sentence to show when the typed name is a plan site of ANOTHER kind (the
+   other bacti kind, or a distribution site) and of no site of this kind — else null. A name shared with
+   a site of the right kind is fine (WF-13). The live page refused every cross-kind name; this keeps that,
+   with a plain sentence for a distribution site. */
+export function bactiSiteKindError(sites, name, sampleKind) {
+  const want = planKindOf('bacti', sampleKind);
+  if (planSiteFor(sites, name, want)) return null;
+  const other = (sites || []).find((x) => x.active !== false && normName(x.name) === normName(name) && x.kind !== want);
+  if (!other) return null;
+  if (other.kind === 'bacti_other') return `${other.name} is a well / raw-water site — set Kind to "Well / raw water".`;
+  if (other.kind === 'bacti_routine') return `${other.name} is a routine distribution site — set Kind to Routine or Repeat.`;
+  return `${other.name} is a distribution site on the sampling plan, not a bacti site. Pick a bacti site, or type the name of the place the sample was taken.`;
+}
+
+/* The site id a sample request carries.
+   A CORRECTION whose site name the person did not change carries the stored row's site id ONLY when an
+   ACTIVE plan site still has that id under the SAME name as the stored row. The server finds the live
+   row by the site's CURRENT name, so a site renamed or retired since the sample was taken must not be
+   sent by id — that answered 409 target_mismatch (page check, 2026-12-17). In every such case, and when
+   the id is not on the plan at all, nothing is sent: exactly the request the live page sends today.
+   A correction whose name WAS changed, and a new sample, carry the plan site of the right kind for the
+   typed name, or nothing when there is none (the field is left out of the request as it always was). */
+export function sampleSiteId({ kind, sampleKind, sites, siteName, row }) {
+  if (row && normName(siteName) === normName(row.site_name)) {
+    const s = row.site_id ? (sites || []).find((x) => x.id === row.site_id) : null;
+    return s && s.active !== false && normName(s.name) === normName(row.site_name) ? row.site_id : undefined;
+  }
+  const ps = planSiteFor(sites, siteName, planKindOf(kind, sampleKind));
+  return ps ? ps.id : undefined;
+}
+
+/* The request the API reads for an office sample save. `vals` is the form's values (key → trimmed text
+   or null); numbers travel as numbers, as they always have on this path. `row` is the stored sample
+   being corrected, null for a new one. */
+export function samplePayload({ kind, wssn, date, vals, why, row = null, sampleKind = null, sites = [], period = null }) {
+  const num = (v) => (v == null ? null : Number(v));
+  const site_id = sampleSiteId({ kind, sampleKind, sites, siteName: vals.site_name, row });
+  if (kind === 'dist') {
+    return { action: 'submit_dist', wssn, sample_date: date,
+      site_name: vals.site_name, site_id,
+      input: { free: num(vals.free), total: num(vals.total), ortho: num(vals.ortho) },
+      // the exact live row this replaces — the server refuses if it is no longer that row (R3-2)
+      corrects_id: row ? row.id : undefined,
+      expect_absent: row ? undefined : true,
+      expected_period: period || undefined,
+      correction_reason: why || null };
+  }
+  // free/total live under `input` for this action — a top-level `free` reads as absent
+  return { action: 'submit_bacti', wssn, collected_date: date,
+    site_name: vals.site_name, site_id, result: vals.result, lab_name: vals.lab_name,
+    // the kind is part of the sample's identity: routine and repeat are two rows on one day (R3-2)
+    sample_kind: sampleKind || 'routine',
+    corrects_id: row ? row.id : undefined,
+    input: { free: num(vals.free), total: num(vals.total) },
+    expect_absent: row ? undefined : true,
+    expected_period: period || undefined,
+    correction_reason: why || null };
+}

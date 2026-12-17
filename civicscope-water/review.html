@@ -1,6 +1,18 @@
 <!DOCTYPE html>
 <!--
-  civicscope-water/review.html — WELL TESTING, the Operator-In-Charge's side.  v1.14.5-oic
+  civicscope-water/review.html — WELL TESTING, the Operator-In-Charge's side.  v1.14.6-oic
+
+  v1.14.6 (2026-12-17, the full Well Testing review of that date, fixes batch 1; server 1.16.1) — a
+  bacti result of absent / negative / not detected is clean, not an error (the report builder's own
+  negative words; Keith approved 2026-12-13). The report checklist counts ROUTINE bacti samples
+  against the town's required number (or at least one), with repeats and pending results shown on
+  their own; a repeat no longer earns the tick. Only a report generated AFTER the month ends counts
+  (owner's decision 2026-12-17, migration 108; the server's `closed.report_ready`): an earlier one is
+  a draft — no "this month closes" line, no report-done tick, and the "report due now" banner stays.
+  Generating a month that is not over says so in one plain sentence; a past month with only a draft
+  says it was generated before the month ended and still needs a final report. "Still matches" names only what is compared.
+  The sample editor sends the stored site on a correction and resolves a typed site within its kind.
+  Warnings only: nothing here stops Generate.
 
   v1.14.5 (2026-12-13, Codex WT-3) — "Enter readings" carries ?wssn= for every supply, the default
   (01310, Centreville) included. Bare /water opens whichever town the tablet last used, so after one
@@ -353,7 +365,7 @@
 import { normalOf, outOfFamily, DOSE_OUT_OF_FAMILY, DOSE_NORMAL_MIN_SAMPLES } from '/civicscope-water/derive.js';
 /* The well-day editor's fields and request shape live in ONE file, driven through the real handler
    by the write-path gate — the page's own inline copy never matched the API (R4-1, 2026-09-11). */
-import { readingFields, readingPayload, numericError, TEXT_FIELDS } from '/civicscope-water/editor-payload.js';
+import { readingFields, readingPayload, numericError, TEXT_FIELDS, normName, samplePayload, bactiSiteKindError } from '/civicscope-water/editor-payload.js';
 const API = '/api/water-ops';
 /* v1.14.3: the default supply is named once. It is the crew tablet's own default (index.html
    WSSN_DEFAULT). v1.14.5 (WT-3): "Enter readings" names the supply for EVERY town, this one
@@ -405,6 +417,14 @@ const dayOf = (iso) => Number(String(iso).slice(8, 10));
    edit to a retired feed. A retired well is expected only up to its LAST recorded reading in the
    month — never "behind", "missing" or "not running" after that. With every well and feed active,
    none of this changes what the page shows. */
+/* ── BACTI RESULTS (v1.14.6, review WF-09b — approved by Keith 2026-12-13). A clean result is any
+   of the negative words the report builder itself accepts — BACTI_NEGATIVE_WORDS in
+   api/build-mor.py: nd, n/d, absent, negative, neg, not detected — compared the way it compares them
+   (outer and repeated spaces and letter case ignored). The crew tablet stores "absent", and this page
+   used to call every one of those clean samples an error. A positive or an unrecognised result is
+   still flagged. Keep this list identical to the builder's. */
+const BACTI_NEGATIVE_WORDS = ['nd', 'n/d', 'absent', 'negative', 'neg', 'not detected'];
+const bactiClean = (r) => BACTI_NEGATIVE_WORDS.includes(String(r == null ? '' : r).split(/\s+/).filter(Boolean).join(' ').toLowerCase());
 const isRetired = (ep) => Boolean(ep && ep.active === false);
 const epTitle = (ep) => `${ep.label}${isRetired(ep) ? ' — retired' : ''}`;
 const expectedThrough = (readings, ep, through) => !isRetired(ep) ? through
@@ -462,16 +482,28 @@ const inList = (list, y, m) => (list || []).some((f) => Number(f.year) === y && 
 const plantDate = (iso) => {
   try { return usDate(new Date(iso).toLocaleDateString('en-CA', { timeZone: PLANT_TZ })); } catch { return ''; }
 };
+/* v1.14.6 (WF-04): was a workbook generated at `genAt` made before month y/m ended, by the plant's date? */
+function madeBeforeEnd(genAt, y, m) {
+  if (!genAt) return false;
+  let d = '';
+  try { d = new Date(genAt).toLocaleDateString('en-CA', { timeZone: PLANT_TZ }); } catch { return false; }
+  return /^\d{4}-\d{2}-\d{2}$/.test(d) && d < dayISO(m === 12 ? y + 1 : y, m === 12 ? 1 : m + 1, 1);
+}
 function closeState(mo, y, m) {
   const cl = closedOf(mo);
   const gens = (mo && mo.generations) || [];
   const filed = Boolean(mo && mo.filing) || (cl ? Boolean(cl.closed) && cl.reason === 'filed' : inList(FILINGS, y, m));
   const closed = filed || Boolean(cl && cl.closed);
   const genAt = (cl && cl.generated_at) || (gens[0] && gens[0].generated_at) || null;
+  /* v1.14.6 (migration 108): does a report generated AFTER the month ended exist? The server asks the
+     one SQL rule (`closed.report_ready`). Only when it could not (null, or an older server) does the
+     page judge from the newest workbook's plant date — the newest is the latest, so if any counts, it does. */
+  const ready = cl && typeof cl.report_ready === 'boolean' ? cl.report_ready : Boolean(genAt) && !madeBeforeEnd(genAt, y, m);
   // `unknown`: the server could not read the closed rule. It is treated as closed for editing, and
   // the page says the check could not be made — never "Closed — report generated" on a guess.
   const unknown = !filed && Boolean(cl && cl.unknown);
-  const kind = filed ? 'filed' : unknown ? 'unknown' : closed ? 'generated' : genAt ? 'pending' : 'none';
+  // 'draft': workbooks exist but none was made after the month ended — the month still needs its report
+  const kind = filed ? 'filed' : unknown ? 'unknown' : closed ? 'generated' : (genAt && ready) ? 'pending' : genAt ? 'draft' : 'none';
   const genDate = genAt ? plantDate(genAt) : '';
   const nY = m === 12 ? y + 1 : y, nM = m === 12 ? 1 : m + 1;
   const closesOn = cl && /^\d{4}-\d{2}-\d{2}$/.test(String(cl.closes_on || '')) ? cl.closes_on : dayISO(nY, nM, 11);
@@ -485,6 +517,8 @@ function closeState(mo, y, m) {
     : kind === 'unknown' ? UNKNOWN_TEXT
     : kind === 'generated' ? `Closed — report generated ${genDate}`.trim()
     : kind === 'pending' ? `Report generated ${genDate} — this month closes ${closesLabel}`
+    : kind === 'draft' && (inProgress || notStarted) ? `still in progress (today is ${usDate(ptd.iso)}) — a draft was generated ${genDate}; generate it again after ${MN[m]} ends`
+    : kind === 'draft' ? `generated ${genDate}, before ${MN[m]} ended — a final report is still needed, ${ptd.iso > dueISO ? `<span style="color:var(--err);font-weight:600">overdue — was due ${MN[nM]} 10, ${nY}</span>` : `<b>due ${MN[nM]} 10</b>`}`
     : inProgress ? `still in progress (today is ${usDate(ptd.iso)}) — due ${MN[nM]} 10`
     : notStarted ? 'not started'
     : ptd.iso > dueISO ? `<span style="color:var(--err);font-weight:600">overdue — was due ${MN[nM]} 10, ${nY}</span>`
@@ -493,8 +527,11 @@ function closeState(mo, y, m) {
     : kind === 'unknown' ? UNKNOWN_TEXT
     : kind === 'generated' ? `Closed — report generated ${genDate}`.trim()
     : kind === 'pending' ? `Report generated ${genDate} — this month closes ${closesLabel}`
+    : kind === 'draft' ? `Draft only — generated ${genDate}, before ${MN[m]} ended. A final report is still needed.`
     : 'Report not yet generated';
-  return { kind, closed, filed, cl, genDate, closesOn, closesLabel, status, line, tickOk: kind !== 'none' && kind !== 'unknown' };
+  // a draft earns no tick: only a report made after the month ended (or a filing) does
+  return { kind, closed, filed, cl, genDate, closesOn, closesLabel, status, line, ready,
+           tickOk: kind === 'filed' || kind === 'generated' || kind === 'pending' };
 }
 /* Repaint only the closed / due wording after a generate or a Remove — the rest of the page stays. */
 function paintClose(mo, y, m) {
@@ -957,6 +994,10 @@ function renderMonth(mo, y, m, eps) {
   if (!reportableB.length) {
     rows.push({ key: `nobacti|${y}-${m}`, date: `${y}-${String(m).padStart(2, '0')}`, where: 'Distribution', level: 'warn',
                 what: 'No bacti sample recorded this month — the routine samples and their residuals are what EGLE checks first', who: '' });
+  } else if (!reportableB.some((b) => (b.sample_kind || 'routine') === 'routine')) {
+    // v1.14.6 (WF-09a): a repeat sample is not a routine one, so it must not silence this warning
+    rows.push({ key: `noroutine|${y}-${m}`, date: `${y}-${String(m).padStart(2, '0')}`, where: 'Distribution', level: 'warn',
+                what: 'No routine bacti sample recorded this month — a repeat sample does not count as a routine one', who: '' });
   }
   for (const b of bacti) {
     /* A sample can be recorded before the lab answers (results come back ~24 h later), and that is
@@ -965,9 +1006,9 @@ function renderMonth(mo, y, m, eps) {
       rows.push({ key: `bactipending|${b.id}`, date: b.collected_date, where: b.site_name || 'Distribution', level: 'warn',
                   what: `Bacti result not entered yet — the lab result for this ${b.sample_kind || 'routine'} sample is blank and will go to EGLE blank`, who: '' });
     }
-    if (b.result && !/^ND$/i.test(b.result)) {
+    if (b.result && !bactiClean(b.result)) {
       rows.push({ key: `bacti|${b.id}`, date: b.collected_date, where: b.site_name || 'Distribution', level: 'err',
-                  what: `Bacti result ${b.result} — not ND`, who: '' });
+                  what: `Bacti result ${b.result} — not ND or absent`, who: '' });
     }
   }
   const minFree = mo.supply && mo.supply.min_free_cl;
@@ -1061,6 +1102,14 @@ function renderMonth(mo, y, m, eps) {
   const reportable = bacti.filter((b) => b.sample_kind !== 'other');
   const otherN = bacti.length - reportable.length;
   const pendingN = reportable.filter((b) => !b.result).length;
+  /* v1.14.6 (WF-09a): routine samples are counted on their own, against the town's own requirement
+     (supply.bacti_routine_required) when it is set, else "at least one". A repeat sample never counts
+     toward it, and pending results are shown on their own. Warnings only — Generate stays live. */
+  const routineN = reportable.filter((b) => (b.sample_kind || 'routine') === 'routine').length;
+  const repeatN = reportable.length - routineN;
+  const reqRaw = mo.supply ? Number(mo.supply.bacti_routine_required) : NaN;
+  const routineReq = Number.isInteger(reqRaw) && reqRaw > 0 ? reqRaw : null;
+  const routineShort = routineReq ? Math.max(0, routineReq - routineN) : (routineN ? 0 : 1);
   const ptd = plantToday();
   /* v1.14.0: filed / closed / generated / due — one place (closeState), the server's `closed` answer */
   const cs = closeState(mo, y, m);
@@ -1072,10 +1121,11 @@ function renderMonth(mo, y, m, eps) {
      unknown filing history → no "due now" claim at all, rather than a confident wrong one. */
   const prevMo = PREV_MO && PREV_MO.y === py2 && PREV_MO.m === pm2 && closedOf(PREV_MO.mo) ? PREV_MO.mo : null;
   const prevCs = prevMo ? closeState(prevMo, py2, pm2) : null;
-  const prevUnfiled = prevCs ? prevCs.kind === 'none'
+  const prevUnfiled = prevCs ? (prevCs.kind === 'none' || prevCs.kind === 'draft')
     : FILINGS !== null && !FILINGS.some((f) => f.year === py2 && f.month === pm2) && !inList(CLOSED_MONTHS, py2, pm2);
   const dueNow = inProgress && prevUnfiled
     ? `<div class="banner warn" style="margin:0 0 12px">The report due now is <b>${MN[pm2]} ${py2}</b> (due ${MN[m]} 10). `
+      + (prevCs && prevCs.kind === 'draft' ? `The workbook made on ${prevCs.genDate} was generated before ${MN[pm2]} ended, so a final report is still needed. ` : '')
       + `<a href="#" onclick="goMonth(${py2},${pm2});return false">Open ${MN[pm2]}</a>.</div>`
     : inProgress && prevCs && prevCs.kind === 'pending'
     ? `<div class="banner ok" style="margin:0 0 12px">The <b>${MN[pm2]} ${py2}</b> report was generated ${prevCs.genDate} — that month closes ${prevCs.closesLabel}. `
@@ -1117,9 +1167,15 @@ function renderMonth(mo, y, m, eps) {
     + `<div class="chk">`
     + `${tick(!gaps.length)}<div><b>${readings.length} of ${expected}</b> well-days recorded${gaps.length ? ` — missing ${gaps.join(' · ')}${gapHint}` : ''}</div>`
     + `${tick(dist > 0)}<div><b>${dist}</b> distribution sample${dist === 1 ? '' : 's'}</div>`
-    + `${tick(reportable.length > 0 && !pendingN)}<div><b>${reportable.length}</b> routine/repeat bacti sample${reportable.length === 1 ? '' : 's'}`
-    + `${!reportable.length ? ' — <b>add them in step 1</b> before generating'
-        : pendingN ? ` — <b>${pendingN} still ${pendingN === 1 ? 'has' : 'have'} no lab result</b> (step 1)` : ''}</div>`
+    + `${tick(!routineShort && !pendingN)}<div>`
+    + (routineReq
+        ? `<b>${routineN} of ${routineReq}</b> routine bacti sample${routineReq === 1 ? '' : 's'} recorded`
+          + (routineShort ? ` — <b>${routineShort} more needed</b> (step 1)` : '')
+        : `<b>${routineN}</b> routine bacti sample${routineN === 1 ? '' : 's'} recorded`
+          + (routineShort ? ' — <b>at least one is needed</b> (step 1)' : ''))
+    + (repeatN ? ` · ${repeatN} repeat sample${repeatN === 1 ? '' : 's'}, not counted as routine` : '')
+    + (pendingN ? ` · <b>${pendingN} still ${pendingN === 1 ? 'has' : 'have'} no lab result</b>` : '')
+    + `</div>`
     + `${tick(!liveAttn)}<div><b>${liveAttn}</b> item${liveAttn === 1 ? '' : 's'} still needing attention${liveAttn ? ` — <a href="#" data-attn-open="1">review them here</a> <span class="muted">(optional — they don't stop you generating)</span>` : ''}</div>`
     + `<span data-cs="tick">${tick(cs.tickOk)}</span><div data-cs="line">${cs.line}</div>`
     + `</div>`;
@@ -1132,12 +1188,21 @@ function renderMonth(mo, y, m, eps) {
     + (otherN ? ` (plus ${otherN} well / raw-water sample${otherN === 1 ? '' : 's'} for the Other block)` : '') + `.<br><br>`
     + (can
         ? `<button class="btn" id="genBtn" onclick="generateMor(${y},${m})">Generate the EGLE workbook</button>`
-          + `<span class="muted" id="genNote" style="margin-left:12px"></span><br><br>`
+          + `<span class="muted" id="genNote" style="margin-left:12px"></span>`
+          /* v1.14.6 (migration 108, owner's decision 2026-12-17): while the month is not over (the
+             PLANT's date) a report made now is a draft — it does not count toward the reminder or the
+             closing date. One plain sentence; nothing stops Generate. */
+          + (inProgress || notStarted
+              ? `<div id="genDraft" style="margin-top:8px;color:var(--warn);font-size:13.5px">${MN[m]} is not over yet, so a report made now is a draft. Generate it again after ${MN[m]} ends.</div>`
+              : '')
+          + `<br><br>`
           + `It is filled from exactly the records above — every figure derived once, when the reading was `
           + `stored, so the workbook and this screen cannot disagree. <b>Open it, add your Cover comments and `
           + `sign it before sending.</b> Every workbook generated here is kept under “Past reports” below. `
-          + `Once a workbook has been generated, the month closes by itself on ${cs.closesLabel}.`
-          + (reportable.length ? '' : `<br><br>⚠ <b>No routine bacti samples are on file for ${MN[m]}</b> — the Bacti &amp; Cl Res tab will go to EGLE empty.`)
+          + `Once a workbook has been generated after the month ends, the month closes by itself on ${cs.closesLabel}.`
+          + (reportable.length
+              ? (routineN ? '' : `<br><br>⚠ <b>No routine bacti samples are on file for ${MN[m]}</b> — a repeat sample does not count as a routine one.`)
+              : `<br><br>⚠ <b>No routine bacti samples are on file for ${MN[m]}</b> — the Bacti &amp; Cl Res tab will go to EGLE empty.`)
         : `Nothing is recorded for ${MN[m]} ${y}, so there is no report to generate. If the round is being `
           + `walked, it is being written somewhere other than here.`);
 
@@ -1307,26 +1372,51 @@ function renderFiled(mo, y, m) {
 /* The comparison's RESULT, as computed by the API (`diffFiling`) — never recomputed here. For a filed
    month it is "what was sent vs what is held"; for a month closed by generation (v1.14.0, gen=true)
    it is "what the generated report says vs what the records hold now". */
+/* v1.14.6 (review WF-03): "Still matches" says only what the comparison really looks at. It read
+   "every chemical weight" while only chlorine and phosphate pounds were compared, so a fluoride change
+   showed green. The server now says which plant tap readings it compared (`compared.taps`, generated
+   workbooks only); everything this extract cannot read back is named as not compared when this town
+   has it (fluoride and pH adjustment pounds, a tap fluoride reading, Pumpage wells 5 to 8). */
+const TAP_WORDS = { free: 'free chlorine', total: 'total chlorine', ortho: 'PO4' };
+const listWords = (a) => a.length <= 1 ? (a[0] || '') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`;
+function comparedWords(d) {
+  const taps = d && d.compared && Array.isArray(d.compared.taps) ? d.compared.taps.filter((t) => TAP_WORDS[t]) : [];
+  const eps = (CUR && CUR.eps) || [];
+  const kinds = new Set(eps.flatMap((e) => (e.feeds || []).map((f) => f.kind)));
+  const yes = ['metered gallons', 'chlorine and phosphate pounds'];
+  if (taps.length) yes.push(`the plant tap ${listWords(taps.map((t) => TAP_WORDS[t]))}`);
+  yes.push('the distribution samples by date', 'the routine and repeat bacti samples');
+  const no = [];
+  if (kinds.has('fluoride')) no.push('fluoride pounds');
+  if (kinds.has('ph_adjust')) no.push('pH adjustment pounds');
+  const tapsShown = eps.some((e) => e.tap_free !== false || e.tap_total !== false || e.tap_ortho !== false);
+  if (tapsShown && !taps.length) no.push('the plant tap readings');
+  if (eps.some((e) => e.tap_fluoride)) no.push('the plant tap fluoride');
+  if (eps.some((e) => Number(e.well_no) > 4)) no.push('the Pumpage tab for wells 5 to 8');
+  return { yes: listWords(yes), no: no.length ? ` Not compared: ${listWords(no)}.` : '' };
+}
 function diffVerdict(d, gen) {
   d = d || {};
   const c = d.counts || {};
   const inRep = gen ? 'in the report' : 'filed';
   if (d.matches) {
+    const w = comparedWords(d);
     return `<div class="banner ok" style="margin:14px 0 0"><b>Still matches these records</b>`
-      + (gen ? `Every metered day, every chemical weight, and the sample counts in the generated report agree with what the records hold now.</div>`
-             : `Every metered day, every chemical weight, and the sample counts in the filed report agree with what is held here.</div>`);
+      + (gen ? `In the generated report, ${esc(w.yes)} agree with what the records hold now.${esc(w.no)}</div>`
+             : `In the filed report, ${esc(w.yes)} agree with what is held here.${esc(w.no)}</div>`);
   }
   const bits = [];
   if (c.pumpage_differs) bits.push(`${c.pumpage_differs} day${c.pumpage_differs === 1 ? '' : 's'} differ on metered gallons`);
   if (c.ours_only) bits.push(`${c.ours_only} day${c.ours_only === 1 ? '' : 's'} recorded here that the report shows nothing for`);
   if (c.filed_only) bits.push(`${c.filed_only} day${c.filed_only === 1 ? '' : 's'} ${inRep} with no reading on file`);
   if (c.chemical_differs) bits.push(`${c.chemical_differs} chemical weight${c.chemical_differs === 1 ? '' : 's'} differ`);
+  if (c.tap_differs) bits.push(`${c.tap_differs} plant tap reading${c.tap_differs === 1 ? '' : 's'} differ`);
   if (c.mapping_conflicts) bits.push(`${c.mapping_conflicts} EntryPoint tab${c.mapping_conflicts === 1 ? '' : 's'} appear${c.mapping_conflicts === 1 ? 's' : ''} to carry a different well than this supply files there`);
   if (c.dist_filed !== c.dist_ours) bits.push(`${c.dist_filed} distribution sample${c.dist_filed === 1 ? '' : 's'} ${inRep} against ${c.dist_ours} held`);
   if (c.bacti_filed !== c.bacti_ours) bits.push(`${c.bacti_filed} bacti sample${c.bacti_filed === 1 ? '' : 's'} ${inRep} against ${c.bacti_ours} held`);
   const rows = (d.rows || []).map((r) => `<tr>
         <td class="l">${r.day}</td><td class="l">${esc(r.ep)}</td>
-        <td class="l">${esc(r.field === 'million_gallons' ? 'metered MG' : r.field.replace('_lbs', ' lbs'))}</td>
+        <td class="l">${esc(r.field === 'million_gallons' ? 'metered MG' : ({ tap_free: 'tap free', tap_total: 'tap total', tap_ortho: 'tap PO4' })[r.field] || r.field.replace('_lbs', ' lbs'))}</td>
         <td>${r.filed == null ? '—' : esc(String(r.filed))}</td>
         <td>${r.ours == null ? '—' : esc(String(r.ours))}</td></tr>`).join('');
   return (gen
@@ -1404,12 +1494,23 @@ function renderGenerated(gens, y, m, filing, cs) {
       </div>`;
   };
   // v1.14.0: no "not yet recorded as filed" — the month closes by itself (the server's answer)
-  const tail = cs && cs.closed ? 'the month is closed' : `this month closes ${cs ? cs.closesLabel : `${MN[m === 12 ? 1 : m + 1]} 11`}`;
+  const tail = cs && cs.closed ? 'the month is closed'
+    : cs && cs.kind === 'draft' ? 'a draft, not the final report'
+    : `this month closes ${cs ? cs.closesLabel : `${MN[m === 12 ? 1 : m + 1]} 11`}`;
+  /* v1.14.6 (migration 108): every workbook of this month was made before the month ended (the
+     plant's date), so none of them counts — the month still needs its final report. */
+  const nextFirst = dayISO(m === 12 ? y + 1 : y, m === 12 ? 1 : m + 1, 1);
+  const earlyNote = cs && cs.kind === 'draft'
+    ? `<div class="banner warn" id="genEarly" style="margin:12px 0 0;font-size:13.5px"><b style="font-size:14px">Generated before ${MN[m]} ended</b>`
+      + (gens.length > 1 ? `Every workbook here was made before ${MN[m]} ended, so they are drafts. ` : `It was made on ${esc(cs.genDate)}, so it is a draft. `)
+      + (todayISO() >= nextFirst ? `${MN[m]} still needs a final report. Generate it again now.` : `Generate it again after ${MN[m]} ends.`) + `</div>`
+    : '';
   if (gens.length > 1) {
     return `<div class="card">
       <b style="font-size:17px">${MN[m]} ${y} was generated ${gens.length} times — ${tail}</b>
       <div class="muted" style="margin:3px 0 4px">Open the one you want to send. Remove any you do not need.</div>
       ${gens.map(genRow).join('')}
+      ${earlyNote}
       ${s.bacti ? '' : `<div class="banner warn" style="margin:12px 0 0;font-size:13.5px"><b style="font-size:14px">The newest workbook carries no bacti samples</b>If the lab results came back after it was generated, add them to the month and generate it again before sending.</div>`}
     </div>`;
   }
@@ -1428,6 +1529,7 @@ function renderGenerated(gens, y, m, filing, cs) {
         </div>
       </div>
       ${earlier.length ? `<div class="muted" style="margin-top:10px">Earlier: ${earlier.map(line).join(' · ')}</div>` : ''}
+      ${earlyNote}
       ${s.bacti ? '' : `<div class="banner warn" style="margin:12px 0 0;font-size:13.5px"><b style="font-size:14px">This workbook carries no bacti samples</b>If the lab results came back after it was generated, add them to the month and generate it again before sending.</div>`}
     </div>`;
 }
@@ -1818,8 +1920,8 @@ function openEditor(kind, date, site, mo, eps, id, sampleKind, epId, isNew, host
   if (!hostEl) el.scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
-// a plan site typed in any case or spacing is still that site (Codex round 2, R2-2) — the server agrees
-const normName = (t) => String(t == null ? '' : t).replace(/#/g, ' ').trim().replace(/\s+/g, ' ').toLowerCase();
+// a plan site typed in any case or spacing is still that site (Codex round 2, R2-2) — the server agrees.
+// v1.14.6: normName is imported from editor-payload.js, the one copy the write-path gate also uses.
 
 async function saveEditor(el) {
   if (!EDITING) return;
@@ -1851,12 +1953,10 @@ async function saveEditor(el) {
     EDITING.date = vals.__date;
     if (vals.__kind) EDITING.sampleKind = vals.__kind;
     if (EDITING.kind === "bacti") {
-      const ps = EDITING.sites.find((x) => normName(x.name) === normName(vals.site_name));
-      const want = (EDITING.sampleKind || "routine") === "other" ? "bacti_other" : "bacti_routine";
-      if (ps && ps.kind !== want) {
-        fail(ps.kind === "bacti_other" ? `${ps.name} is a well / raw-water site — set Kind to "Well / raw water".`
-          : `${ps.name} is a routine distribution site — set Kind to Routine or Repeat.`); return;
-      }
+      /* v1.14.6 (WF-13): a name shared by a site of THIS kind is fine — only a name that is a site of
+         the other bacti kind, and of none of this kind, is refused here. */
+      const ke = bactiSiteKindError(EDITING.sites, vals.site_name, EDITING.sampleKind || "routine");
+      if (ke) { fail(ke); return; }
     }
   }
   delete vals.__date; delete vals.__kind;
@@ -1883,9 +1983,10 @@ async function saveEditor(el) {
       if (e) { fail(e); return; }
     }
   }
-  // A site picked from the sampling plan travels by id too, so the row links to the plan exactly as
-  // July's seeded samples do; a typed name the plan does not hold is stored as typed.
-  const planSite = EDITING.isNew ? (EDITING.sites.find((x) => normName(x.name) === normName(vals.site_name)) || null) : null;
+  /* A site picked from the sampling plan travels by id too, so the row links to the plan exactly as
+     July's seeded samples do; a typed name the plan does not hold is stored as typed. v1.14.6 (WF-13):
+     a new sample resolves the name within its own kind; a correction sends the stored site id unless
+     the site name was changed (samplePayload in editor-payload.js — the gate drives the same code). */
   const wssn = new URLSearchParams(location.search).get("wssn") || WSSN;
   let payload;
   if (EDITING.kind === "reading") {
@@ -1894,30 +1995,10 @@ async function saveEditor(el) {
     // an ADD must not become a replacement if someone else entered the day first (finding 5)
     if (!EDITING.row) payload.expect_absent = true;
     if (period) payload.expected_period = period;
-  } else if (EDITING.kind === "dist") {
-    payload = { action: "submit_dist", wssn, sample_date: EDITING.date,
-      site_name: vals.site_name, site_id: planSite ? planSite.id : undefined,
-      input: { free: vals.free == null ? null : Number(vals.free),
-               total: vals.total == null ? null : Number(vals.total),
-               ortho: vals.ortho == null ? null : Number(vals.ortho) },
-      // the exact live row this replaces — the server refuses if it is no longer that row (R3-2)
-      corrects_id: EDITING.row ? EDITING.row.id : undefined,
-      expect_absent: EDITING.row ? undefined : true,
-      expected_period: period || undefined,
-      correction_reason: why || null };
   } else {
-    // free/total live under `input` for this action — the server validates them there, and a
-    // top-level `free` reads as absent, which it refuses with "needs the free chlorine residual".
-    payload = { action: "submit_bacti", wssn, collected_date: EDITING.date,
-      site_name: vals.site_name, site_id: planSite ? planSite.id : undefined, result: vals.result, lab_name: vals.lab_name,
-      // the kind is part of the sample's identity: routine and repeat are two rows on one day (R3-2)
-      sample_kind: EDITING.sampleKind || 'routine',
-      corrects_id: EDITING.row ? EDITING.row.id : undefined,
-      input: { free: vals.free == null ? null : Number(vals.free),
-               total: vals.total == null ? null : Number(vals.total) },
-      expect_absent: EDITING.row ? undefined : true,
-      expected_period: period || undefined,
-      correction_reason: why || null };
+    // a distribution or bacti sample: the ONE request shape, shared with the write-path gate (WF-13)
+    payload = samplePayload({ kind: EDITING.kind, wssn, date: EDITING.date, vals, why, row: EDITING.row,
+      sampleKind: EDITING.sampleKind || 'routine', sites: EDITING.sites, period });
   }
 
   btn.disabled = true;

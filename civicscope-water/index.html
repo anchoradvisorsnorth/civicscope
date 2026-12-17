@@ -1,6 +1,16 @@
 <!DOCTYPE html>
 <!--
-  civicscope-water — the tablet that replaces the clipboard at a water plant.  v1.7.0-water
+  civicscope-water — the tablet that replaces the clipboard at a water plant.  v1.7.1-water
+
+  v1.7.1 (2026-12-17, Codex WF-02, WF-08a): the site picked on the distribution and bacti forms
+  stays picked when the lists are drawn again (a held record finishing, a refresh, a tab switch or
+  the back gesture); the first site was silently reselected while the typed residuals stayed. A
+  change of bacti type still starts at that type's first site. A picked site that has left the
+  sampling plan is never swapped for another: the form keeps what was typed and asks for the site
+  again before it sends. A sample typed and sent with signal counts as saved only on the server's
+  ok:true; any other 2xx answer ({}, null, [], a proxy's JSON) is held on the tablet exactly as with
+  no signal, and the form is not cleared. A tablet that opens one water system with one site sees
+  no change.
 
   v1.7.0 (2026-12-14, Codex WT-1, WT-1a, WT-1b): unsent records are stored ONE PER STORAGE ENTRY, per
   water system, in a namespace the released page (v1.6.0) does not read:
@@ -1137,10 +1147,47 @@ function paintTiles(fresh){
     $('epTiles').appendChild(t);
   }
 }
+/* ⛔ THE SITE THE OPERATOR PICKED STAYS PICKED (v1.7.1, Codex WF-02). Both site lists are drawn
+   again on every refresh — a held record finishing, a tab switch, the back gesture — and rebuilding
+   a <select> selects its first option. The typed residuals stayed, so Submit could file a sample
+   under the first site while the operator stood at the second. Now the site shown before the
+   redraw is selected again by its id. If it has left the sampling plan, no other site is put in
+   its place: the list opens on "choose the site again", the form keeps what was typed, and Submit
+   asks for a site (data-choose marks that state until a real site is picked). `reset` (a change of
+   bacti type) starts at the first site of the new type, as before. The list is drawn for one water
+   system only: a list drawn for another one keeps nothing. On a first draw nothing changes. */
+const SITE_AGAIN = '— choose the site again —';
+const SITE_GONE_MSG = 'Choose the site for this sample before you submit. The site picked earlier is no longer on the sampling plan. What you typed is kept.';
+function keepSite(sel, msgEl, html, reset = false){
+  const same = !reset && sel.dataset.wssn === S.wssn;
+  const had = same ? sel.value : '';
+  const hadName = had && sel.selectedOptions[0] ? sel.selectedOptions[0].textContent : '';
+  const waiting = same && sel.dataset.choose === '1';
+  sel.innerHTML = html;
+  sel.dataset.wssn = S.wssn;
+  delete sel.dataset.choose;
+  if (!same) { const w = msgEl.querySelector('[data-site-gone]'); if (w) w.remove(); }
+  const ids = [...sel.options].map((o) => o.value).filter(Boolean);
+  if (had && ids.includes(had)) { sel.value = had; return; }
+  if (!had && !waiting) return;                 // a first draw, or a reset: the first site, as before
+  sel.dataset.choose = '1';
+  if (ids.length) { sel.insertAdjacentHTML('afterbegin', `<option value="">${esc(SITE_AGAIN)}</option>`); sel.value = ''; }
+  if (had) msgEl.innerHTML = `<div class="msg warn" data-site-gone="1">${esc(`${hadName} is no longer on the sampling plan. Choose the site again before you submit. What you typed is kept.`)}</div>`;
+}
+// a real site picked: the "choose again" state ends
+for (const [sid, mid] of [['dSite', 'dMsg'], ['bSite', 'bMsg']]) {
+  $(sid).addEventListener('change', () => {
+    const sel = $(sid);
+    if (!sel.value || sel.dataset.choose !== '1') return;
+    delete sel.dataset.choose;
+    for (const o of [...sel.options]) if (!o.value && o.textContent === SITE_AGAIN) o.remove();
+    const w = $(mid).querySelector('[data-site-gone]'); if (w) w.remove();
+  });
+}
 function paintSampleForms(p){
   // distribution selectors
   const dsites = (p.sites||[]).filter(s=>s.kind==='distribution');
-  $('dSite').innerHTML = dsites.map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('');
+  keepSite($('dSite'), $('dMsg'), dsites.map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join(''));
   if(!$('dDate').value) $('dDate').value = today();
   // Bacti sites follow the TYPE: routine sampling happens at the two distribution addresses on
   // the sampling plan, a special/repeat can be taken at a well. Showing all six regardless would
@@ -1326,6 +1373,10 @@ async function openEntry(ep){
         $('e_submit').textContent = 'Saved with a warning';
         return;
       }
+      /* v1.7.1 (WF-08a): saved only on the server's ok:true. Any other 2xx answer ({}, null, [], a
+         proxy's JSON) is neither a confirmation nor a refusal, so it goes to the no-signal branch
+         below: the reading is held and sent at the next chance, as a held record already is. */
+      if (!(r && r.ok === true)) throw new Error('no confirmation from the server');
       sec.classList.add('hide'); $('tabRound').classList.remove('hide'); refreshRound();
     }catch(e){
       if(e.status===422 || e.status===409 || e.status===403){
@@ -1353,17 +1404,18 @@ function paintBactiFreeLabel(){
   const lbl = document.querySelector('label[for="bFree"]');
   if (lbl) lbl.textContent = bactiNeedsFree() ? 'Free *' : 'Free';
 }
-function paintBactiSites(){
+function paintBactiSites(reset = false){
   paintBactiFreeLabel();
   const p = S.profile; if(!p) return;
   const kind = $('bKind').value;
   // routine + repeat -> the sampling plan's routine sites; special -> wells and everything else.
   const want = kind === 'special' ? 'bacti_other' : 'bacti_routine';
   const sites = (p.sites||[]).filter(s=>s.kind===want);
-  $('bSite').innerHTML = sites.map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('')
-    || '<option value="">(no sites of this type on the sampling plan)</option>';
+  keepSite($('bSite'), $('bMsg'), sites.map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('')
+    || '<option value="">(no sites of this type on the sampling plan)</option>', reset);
 }
-$('bKind').onchange = paintBactiSites;
+// an intentional change of type starts at that type's first site, as before
+$('bKind').onchange = () => paintBactiSites(true);
 
 $('btnBacti').onclick = async () => {
   if(!needOperator()) return;
@@ -1384,6 +1436,11 @@ $('btnBacti').onclick = async () => {
       || (bFreeT && bTotalT && Number(bFreeT) > Number(bTotalT)
           ? `Free (${bFreeT}) cannot exceed total (${bTotalT}) — free chlorine is part of the total. Re-read one of them.` : null);
     if(err){ $('bMsg').innerHTML = `<div class="msg err">${esc(err)}</div>`; return; } }
+  // v1.7.1 (WF-02): the picked site left the sampling plan; another is never sent in its place
+  if($('bSite').dataset.choose === '1'){
+    $('bMsg').innerHTML = `<div class="msg err">${esc(SITE_GONE_MSG)}</div>`;
+    return;
+  }
   if(!$('bSite').value){
     $('bMsg').innerHTML = '<div class="msg err">No site of this type is on the sampling plan.</div>';
     return;
@@ -1402,6 +1459,8 @@ $('btnBacti').onclick = async () => {
   $('bMsg').innerHTML='';
   try{
     const r = await api('submit_bacti', withPin(payload));
+    // v1.7.1 (WF-08a): recorded only on ok:true; any other 2xx answer is held below, form kept
+    if (!(r && r.ok === true)) throw new Error('no confirmation from the server');
     $('bMsg').innerHTML = '<div class="msg ok">Bacti sample recorded.</div>' +
       (r.flags||[]).map(f=>`<div class="msg warn">${esc(f.msg)}</div>`).join('');
     $('bFree').value=$('bTotal').value=''; $('bResult').value='';
@@ -1425,6 +1484,11 @@ $('btnDist').onclick = async () => {
       || (dFreeT && dTotalT && Number(dFreeT) > Number(dTotalT)
           ? `Free (${dFreeT}) cannot exceed total (${dTotalT}) — free chlorine is part of the total. Re-read one of them.` : null);
     if(err){ $('dMsg').innerHTML = `<div class="msg err">${esc(err)}</div>`; return; } }
+  // v1.7.1 (WF-02): the picked site left the sampling plan; another is never sent in its place
+  if($('dSite').dataset.choose === '1'){
+    $('dMsg').innerHTML = `<div class="msg err">${esc(SITE_GONE_MSG)}</div>`;
+    return;
+  }
   if(!pinReady(() => $('btnDist').click())) return;
   const payload = {
     site_id: $('dSite').value, sample_date: $('dDate').value, sample_time: nowTime(),
@@ -1434,6 +1498,8 @@ $('btnDist').onclick = async () => {
   $('dMsg').innerHTML='';
   try{
     const r = await api('submit_dist', withPin(payload));
+    // v1.7.1 (WF-08a): recorded only on ok:true; any other 2xx answer is held below, form kept
+    if (!(r && r.ok === true)) throw new Error('no confirmation from the server');
     $('dMsg').innerHTML = '<div class="msg ok">Sample recorded.</div>' +
       (r.flags||[]).map(f=>`<div class="msg warn">${esc(f.msg)}</div>`).join('');
     $('dFree').value=$('dTotal').value=$('dOrtho').value='';

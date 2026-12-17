@@ -65,7 +65,24 @@ const OPS_CODE = process.env.WATER_OPS_CODE || '';
 // `ryc-invoice-scans`.
 const MOR_BUCKET = 'water-mor-filings';
 
-export const VER = '1.16.0-waterops';
+export const VER = '1.16.1-waterops';
+/* 1.16.1 (2026-12-17, the full Well Testing review of that date, fixes batch 1): a new bacti sample
+   whose lab is null or blank gets the supply's lab, as an omitted one always did (WF-12; a
+   correction's explicit clear still clears). submit_dist / submit_bacti refuse 422 an operator_id
+   that is malformed or not on THIS supply's roster (WF-11; an inactive operator is still accepted, a
+   lookup failure is a server error so the tablet keeps the record, PIN-on towns check in the same
+   order as before). A well-day correction that sends no operator_id and the SAME initials keeps the
+   stored operator_id (WF-10a). A sample site name shared by two plan sites is narrowed by the
+   sample's kind (WF-13; a single hit behaves as before). The script filing path checks the Cover's
+   WSSN, month and year like an upload, after the unchanged check and before anything is stored
+   (WF-05). A comparison against a GENERATED workbook also compares the plant tap free, total and
+   PO4 residuals, and says which fields it compared (WF-03, part).
+   Same release (owner's decision 2026-12-17, migration 108): only a report generated AFTER the month
+   ends counts toward the reminder and the closing date. The rule lives in SQL
+   (`water_month_report_ready`, called by `water_month_closed` and `water_withdraw_generation`);
+   `month.closed` gains `report_ready` (true | false | null = could not be read), asked from it and
+   never worked out here, and the withdraw refusal says "the only workbook made after the month
+   ended". Against the pre-108 database the new read answers 404 and `report_ready` is null. */
 /* 1.16.0 (2026-11-17, Well Testing new-town build, parts B and C): a month now CLOSES by itself —
    the one rule is the SQL function `water_month_closed` (migration 101), asked through
    `monthClosedState()`; every "is this month filed, so demand a sign-in" decision here asks it, and
@@ -154,7 +171,13 @@ const nz = (v) => (v === undefined || v === '' ? null : v);
    queued on a tablet before a site was retired is not orphaned. */
 // "Well 1" and "Well #1" are the same site (Keith, 2026-10-08 — Michelle typed the first, the plan holds the second)
 const normSite = (t) => String(t == null ? '' : t).replace(/#/g, ' ').trim().replace(/\s+/g, ' ').toLowerCase();
-async function resolveSite(p, body) {
+/* `want` (2026-12-17, WF-13) is the plan kind this sample belongs to — 'distribution', 'bacti_routine'
+   or 'bacti_other'. It is used ONLY when a typed name matches more than one plan site: setup allows
+   "Hall" as both a distribution and a routine bacti site, and a correction from the office (or a
+   queued tablet record) that names "Hall" was refused as ambiguous. A name with ONE hit is resolved
+   exactly as before, whatever its kind, so the kind checks that follow still refuse a cross-kind
+   site (write-path test 18). */
+async function resolveSite(p, body, want = null) {
   if (body.site_id) {
     let s = (p.sites || []).find((x) => x.id === body.site_id) || null;
     if (!s) {
@@ -167,6 +190,10 @@ async function resolveSite(p, body) {
   const n = normSite(body.site_name);
   if (!n) return { err: { field: 'site_name', msg: 'A sample needs the site it was taken at.' } };
   const hits = (p.sites || []).filter((x) => normSite(x.name) === n);
+  if (hits.length > 1 && want) {
+    const mine = hits.filter((x) => x.kind === want);
+    if (mine.length === 1) return { site: mine[0] };
+  }
   if (hits.length > 1) return { err: { field: 'site_name', msg: `"${body.site_name}" matches more than one site on the sampling plan — pick it from the list.` } };
   return { site: hits[0] || null };
 }
@@ -698,17 +725,41 @@ async function pinCheck({ req, p, body, action, codeOk, wssn, actor }) {
   const legacy = () => (action === 'submit_reading' && operator && storedPin(operator)
     && body.pin != null && body.pin !== '' && !verifyPin(String(body.pin), storedPin(operator))
     ? { stop: { status: 403, body: { error: 'Wrong PIN.' } } } : null);
+  /* ⛔ A SAMPLE'S OPERATOR MUST BE ON THIS SUPPLY'S ROSTER (2026-12-17, review WF-11). Only
+     submit_reading ever looked its operator up, so a distribution or bacti sample for this supply
+     could carry another supply's operator id, and the foreign key checks only that the row exists.
+     Now, WHEN an id is supplied, it must be a well-formed id of an operator of THIS supply. The
+     refusal is a 422 — a validation answer the tablet files under "could not be sent", never a 404 or
+     a 500, which it would retry for ever. Deliberately NOT refused: no id at all (the field is
+     optional; a correction that omits it keeps the stored one); an INACTIVE operator of this supply (a
+     queued sample may come from someone retired since it was taken). The submitted initials are never
+     replaced. A lookup that FAILS (the database unreachable) throws: the route answers 500 and the
+     tablet keeps the record to send again — a failed check is not evidence the operator is foreign. */
+  const roster = async () => {
+    if ((action !== 'submit_dist' && action !== 'submit_bacti') || !hasOp) return null;
+    const refuse = { stop: { status: 422, body: { error: 'validation', saved: false, errors: [{ field: 'operator_id',
+      msg: 'That operator is not on this water supply\'s list. Pick your name again. Nothing was saved.' }] } } };
+    if (!isUuid(body.operator_id)) return refuse;
+    // the id is a canonical UUID (checked above) and the supply id was read back from the database
+    const ops = await sb(`water_operators?id=eq.${body.operator_id}&supply_id=eq.${p.supply.id}&select=id,supply_id&limit=1`);
+    const op = ops && ops[0];
+    return op && op.supply_id === p.supply.id ? null : refuse;
+  };
 
   if (p.supply.require_pin !== true) {
     const s = await lookup(); if (s) return s;
+    const r = await roster(); if (r) return r;
     return legacy() || { operator };
   }
   let who = actor;
   if (!codeOk && !who) who = await signedInUser(req);
   if (codeOk || (who && (who.role === 'admin' || who.water_wssn === wssn))) {
     const s = await lookup(); if (s) return s;
+    const r = await roster(); if (r) return r;
     return legacy() || { operator };
   }
+  /* PIN on, not exempt: unchanged. pinVerifyStrict already requires an ACTIVE operator of this supply
+     and refuses anything else with its own PIN answer (403), before and instead of the roster check. */
   const strict = await pinVerifyStrict(p, body);
   if (strict.stop) return strict;
   return { operator: action === 'submit_reading' ? strict.operator : null };
@@ -805,13 +856,33 @@ const generationCard = (g) => ({
    gauge. Widening either one to make a month go green would be hiding the thing this exists for. */
 const MG_TOLERANCE = 0.0005;
 const LBS_TOLERANCE = 0.01;
+/* ── PLANT TAP RESIDUALS, GENERATED WORKBOOKS ONLY (2026-12-17, review WF-03 part). The generator
+   (api/build-mor.py, build()) writes each reading's stored tap_free / tap_total / tap_ortho, as
+   stored — no rounding, no unit change, mg/L — into that day's row of its EntryPoint tab (columns
+   G, H and M), and writes NOTHING for a null; a recorded 0 is written as 0. The extractor reads the
+   same three cells back as `free` / `total` / `ortho`, and a blank cell is simply absent from the
+   day's record. So for a workbook THIS PRODUCT generated, an unchanged month compares equal value
+   for value, and 0 against blank is a real difference (unlike pumpage, where EGLE's blank-for-idle
+   rule applies). The tolerance is half of the third decimal: the values are copied exactly, so this
+   only absorbs floating point, never a typed change (residuals are read to two decimals).
+   ⛔ OFF for the historical, hand-filed months (`compareTaps` false): those workbooks were typed by
+   a person, and a comparison that cries wolf is worse than none. And a stored extract that holds a
+   field on NO day of ANY EntryPoint tab is treated as one that never read that field (an older
+   extract, or a generation whose read-back failed): the field is reported as not compared, never
+   as a difference. */
+const TAP_TOLERANCE = 0.0005;
+const TAP_FIELDS = [['tap_free', 'free', 'plant tap free chlorine'], ['tap_total', 'total', 'plant tap total chlorine'],
+                    ['tap_ortho', 'ortho', 'plant tap orthophosphate']];
 
-export function diffFiling({ filed, entryPoints, readings, dist, bacti }) {
+export function diffFiling({ filed, entryPoints, readings, dist, bacti, compareTaps = false }) {
   const rows = [];
   const eps = entryPoints || [];
   const filedEps = (filed && filed.entry_points) || {};
   const pumpage = (filed && filed.pumpage) || {};
   const near = (a, b, tol) => Math.abs(Number(a) - Number(b)) <= tol;
+  // the tap fields this extract can speak for: present on at least one day of at least one tab
+  const tapCols = !compareTaps ? [] : TAP_FIELDS.filter(([, key]) => Object.values(filedEps).some((days) =>
+    days && typeof days === 'object' && Object.values(days).some((rec) => rec && typeof rec === 'object' && rec[key] != null)));
 
   for (const ep of eps) {
     const sheet = ep.mor_sheet ? `EntryPoint${ep.mor_sheet}` : null;
@@ -872,6 +943,23 @@ export function diffFiling({ filed, entryPoints, readings, dist, bacti }) {
         rows.push({ day: Number(d), ep_id: ep.id, ep: ep.label, field: 'million_gallons',
           kind: 'differs', filed: fMg, ours: oMg,
           msg: `${ep.label} day ${d}: the report says ${fMg} MG, the records say ${oMg} MG.` });
+      }
+
+      /* Plant tap residuals (generated workbooks only — see TAP_FIELDS). Only a well with an
+         EntryPoint tab: the generator writes taps nowhere else (and refuses a month that has taps
+         for a well with no tab). Compared on idle days too: the generator writes them whatever ran. */
+      if (sheet) {
+        for (const [col, key, label] of tapCols) {
+          const fv = fd[key] != null ? Number(fd[key]) : null;
+          const ov = r && r[col] != null ? Number(r[col]) : null;
+          if (fv == null && ov == null) continue;
+          if (fv != null && ov != null && near(fv, ov, TAP_TOLERANCE)) continue;
+          rows.push({ day: Number(d), ep_id: ep.id, ep: ep.label, field: col,
+            kind: fv == null ? 'ours_only' : ov == null ? 'filed_only' : 'differs', filed: fv, ours: ov,
+            msg: fv == null ? `${ep.label} day ${d}: the records hold ${label} ${ov} mg/L, and the report shows nothing for it.`
+              : ov == null ? `${ep.label} day ${d}: the report says ${label} ${fv} mg/L, and the records hold nothing for it.`
+              : `${ep.label} day ${d}: the report says ${label} ${fv} mg/L, the records say ${ov}.` });
+        }
       }
 
       if (!r) continue;
@@ -1021,6 +1109,8 @@ export function diffFiling({ filed, entryPoints, readings, dist, bacti }) {
     // chemical rows only — a mapping warning is its own category, never a "chemical weight differs" (R2-13)
     chemical_differs: rows.filter((r) => /_lbs$/.test(String(r.field))).length,
     mapping_conflicts: rows.filter((r) => r.field === 'mapping').length,
+    // plant tap residual rows — only ever non-zero for a generated workbook (compareTaps)
+    tap_differs: rows.filter((r) => TAP_FIELDS.some(([col]) => col === r.field)).length,
     dist_filed: ((filed && filed.distribution) || []).length,
     dist_ours: (dist || []).length,
     bacti_filed: filedReportable.length,
@@ -1032,6 +1122,11 @@ export function diffFiling({ filed, entryPoints, readings, dist, bacti }) {
     /* `rows` now carries sample differences too, so the count equality that used to stand in for
        agreement is redundant -- and was never sufficient. Kept in `counts` for the card. */
     matches: rows.length === 0,
+    /* What this comparison actually looked at, so the page claims no more (2026-12-17, WF-03).
+       `taps`: the tap fields compared ([] = none — off for hand-filed months, or absent from an
+       older extract). Fluoride and pH-adjust pounds, Pumpage wells 5-8 and distribution site names
+       are not read back by this extract version and are never compared. */
+    compared: { taps: tapCols.map(([, key]) => key) },
   };
 }
 
@@ -1451,7 +1546,15 @@ export default async function handler(req, res) {
                 // unedited context survives a correction (R5-2): the old row's values where the
                 // request carries none
                 reading_time: body.reading_time || (old ? old.reading_time : null) || null,
-                operator_id: operator ? operator.id : (body.operator_initials ? null : (old ? old.operator_id : null)),
+                /* WF-10a (2026-12-17): the office editor resends the initials it showed and no id.
+                   Unchanged initials are the same reader, so the stored operator_id is kept;
+                   initials that CHANGED name a different reader and still clear it. Recording WHICH
+                   office user made the correction needs a migration and is not done here. */
+                operator_id: operator ? operator.id
+                  : (body.operator_initials
+                      ? (old && old.operator_initials != null
+                          && String(body.operator_initials).trim() === String(old.operator_initials).trim() ? old.operator_id : null)
+                      : (old ? old.operator_id : null)),
                 operator_initials: operator ? operator.initials : (body.operator_initials || (old ? old.operator_initials : null) || null),
                 ...out.reading,
                 notes: body.notes || (old ? old.notes : null) || null,
@@ -1533,7 +1636,7 @@ export default async function handler(req, res) {
         if (!isIsoDate(date)) return bad(res, 400, 'sample_date required (YYYY-MM-DD)');
         { const pe = periodErr(body, date); if (pe) return res.status(422).json({ error: 'validation', errors: [pe] }); }
         { const fe = futureErr(p.supply, date, 'sample_date'); if (fe) return res.status(422).json({ error: 'validation', errors: [fe] }); }
-        const rs = await resolveSite(p, body);
+        const rs = await resolveSite(p, body, 'distribution');
         if (rs.err) return res.status(422).json({ error: 'validation', errors: [rs.err] });
         const site = rs.site;
         if (site && site.kind && site.kind !== 'distribution') {
@@ -1642,7 +1745,7 @@ export default async function handler(req, res) {
            The generator places a sample by `sample_kind` alone, so "well #3" sent as routine used to
            slip past an id-only check and land in EGLE's routine block. A name the plan does not hold
            is a genuinely unplanned site (a repeat upstream of a positive, say) and is taken as entered. */
-        const rs = await resolveSite(p, body);
+        const rs = await resolveSite(p, body, kind === 'other' ? 'bacti_other' : 'bacti_routine');
         if (rs.err) return res.status(422).json({ error: 'validation', errors: [rs.err] });
         const site = rs.site;
         if (site && site.kind) {
@@ -1684,9 +1787,12 @@ export default async function handler(req, res) {
           collected_time: nz(keepB('collected_time', body.collected_time)),
           operator_id: nz(keepB('operator_id', body.operator_id)),
           /* The supply's lab is a DEFAULT for a new sample that named none — never a value forced over
-             a person's deliberate clear on a correction (R2-4). */
+             a person's deliberate clear on a correction (R2-4). WF-12 (2026-12-17): "named none"
+             includes null and blank, not only an omitted field. The tablet sends lab_name: null when
+             its Lab box is empty, and that erased the configured lab on every new sample (the state
+             form's lab cell then went blank). Server-side, so records already queued benefit. */
           lab_name: oldB ? nz(keepB('lab_name', body.lab_name))
-            : (body.lab_name === undefined ? (p.supply.lab_name || null) : nz(body.lab_name)),
+            : (body.lab_name == null || String(body.lab_name).trim() === '' ? (p.supply.lab_name || null) : body.lab_name),
           method: nz(keepB('method', body.method)),
           result: nz(keepB('result', body.result)),
           notes: nz(keepB('notes', body.notes)),
@@ -1847,17 +1953,32 @@ export default async function handler(req, res) {
         if (reason === 'generated' && newestGen) {
           try {
             const gb = await sb(`water_mor_generations?id=eq.${newestGen.id}&supply_id=eq.${p.supply.id}&select=filed&limit=1`);
+            /* compareTaps: this is a workbook the product generated, so its tap cells are the stored
+               values verbatim (WF-03). The filed card above keeps it off — a hand-filed month. */
             genDiff = diffFiling({
-              filed: (gb && gb[0] && gb[0].filed) || {}, entryPoints: monthEps, readings, dist, bacti,
+              filed: (gb && gb[0] && gb[0].filed) || {}, entryPoints: monthEps, readings, dist, bacti, compareTaps: true,
             });
           } catch { genDiff = null; }
         }
+        /* Was a report generated AFTER the month ended (migration 108)? Asked from the one SQL rule,
+           `water_month_report_ready`, never worked out here. Only a report that counts closes the
+           month on the 11th and turns its reminder off; an earlier one is a draft. null = the rule
+           could not be read (an older database answers 404) — the page then judges from the dates
+           it shows. Closing decisions never depend on this value: they ask `water_month_closed`.
+           Generations are newest first by generated_at, so when any workbook counts the newest one
+           does, and `generated_at` and `diff` above already name it. */
+        let reportReady = null;
+        try {
+          const rr = await sb(`rpc/water_month_report_ready?p_supply=${encodeURIComponent(p.supply.id)}&p_year=${Number(y)}&p_month=${Number(m)}`);
+          reportReady = rr === true ? true : rr === false ? false : null;
+        } catch { reportReady = null; }
         const nY = m === 12 ? y + 1 : y, nM = m === 12 ? 1 : m + 1;
         const closed = {
           closed: isClosed,
           reason,
           generated_at: newestGen ? newestGen.generated_at : null,
           closes_on: `${nY}-${String(nM).padStart(2, '0')}-11`,
+          report_ready: reportReady,
           diff: genDiff,
           ...(ruleUnknown ? { unknown: true } : {}),
         };
@@ -2026,7 +2147,9 @@ export default async function handler(req, res) {
         if (!p) return bad(res, 404, 'unknown supply');
         const id = String(body.generation_id || '');
         if (!isUuid(id)) return bad(res, 400, 'generation_id required');
-        /* ⛔ THE LAST WORKBOOK OF A MONTH CLOSED BY GENERATION STAYS (2026-11-17, part C). That
+        /* ⛔ THE LAST WORKBOOK OF A MONTH CLOSED BY GENERATION STAYS (2026-11-17, part C; since
+           migration 108 "last" counts only workbooks made after the month ended, so an early draft
+           can always be removed and never keeps the last real report on the list). That
            workbook is what closed the month; withdrawing it would quietly reopen a period whose
            report has gone out. Another live workbook for the month, a live filing, or a month the
            rule says is still open — any of those, and the withdrawal goes ahead.
@@ -2048,7 +2171,7 @@ export default async function handler(req, res) {
           case 'already': return res.status(200).json({ ok: true, already: true });
           case 'not_found': return bad(res, 404, 'no such workbook for this supply');
           case 'filed': return res.status(409).json({ error: 'filed', msg: 'That workbook is the one recorded as filed with EGLE, so it stays on the list.' });
-          case 'closed': return res.status(409).json({ error: 'closed', msg: 'That month is closed, and this is its only generated workbook, so it stays on the list.' });
+          case 'closed': return res.status(409).json({ error: 'closed', msg: 'That month is closed, and this is the only workbook made after the month ended, so it stays on the list.' });
           default: return res.status(502).json({ error: 'could not remove the workbook; nothing was changed. Try again.' });
         }
       }
@@ -2202,6 +2325,21 @@ export default async function handler(req, res) {
         const supersedes = existing && existing[0];
         if (supersedes && supersedes.workbook_sha256 === sha) {
           return res.status(200).json({ ok: true, unchanged: true, id: supersedes.id, sha256: sha });
+        }
+        /* ⛔ THE SCRIPT PATH NAMES ITS PERIOD TOO (2026-12-17, review WF-05). The history import
+           (`scripts/file-mor-submittals.py`, ops code) supplies the extraction it made itself and was
+           the one path that skipped the Cover identity check: a July workbook renamed "August" was
+           extracted as August with only a note, and recorded as August's filing. The same check as an
+           upload now runs on the Cover this filing will store (the script's Cover merged in above) —
+           WSSN, month and year must all be present and must match. A blank WSSN, month or year is
+           refused as `unidentified`; a different one as wrong_supply / wrong_month / wrong_year.
+           It runs AFTER the unchanged answer on purpose: re-sending the exact bytes already on record
+           for this month writes nothing and still answers `unchanged`, as every re-run of the import
+           has since 2026-08-20. It runs BEFORE the storage upload and the replace, so a refusal leaves
+           nothing behind and replaces nothing. */
+        if (extracted && codeOk && !gen && body.filed && typeof body.filed === 'object' && Object.keys(body.filed).length) {
+          const ie = coverIdentityErr(extracted.cover, "That workbook's");
+          if (ie) return res.status(409).json(ie);
         }
         if (supersedes && !body.correction_reason) {
           return res.status(409).json({
