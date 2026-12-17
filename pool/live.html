@@ -101,8 +101,10 @@ let timer=null,allWeeks=[];
 function seasonCard(){
   const {current}=runLedgers(allWeeks);
   const led=current.ledger;
+  // The season ends with the Super Bowl (2026-12-16): after the last run is squared, say so plainly.
+  if(current.seasonOver) return '<div class="card"><div class="ch">Season complete</div><div class="key">The season is complete and every run is squared up.</div></div>';
   if(!led.rows.length) return '';
-  return '<div class="card"><div class="ch">This run · '+current.label+' · '+current.played+' of '+RUN_WEEKS+' played · black gets, red pays</div>'
+  return '<div class="card"><div class="ch">This run · '+current.label+' · '+current.played+' of '+current.size+' played · black gets, red pays</div>'
     +led.rows.map((r,i)=>'<div class="row'+(i===0&&r.net>0?' lead':'')+'">'
       +'<div class="rank">'+(i+1)+'</div>'
       +'<div class="who">'+esc(r.name)+'<small>'+r.wins+' week'+(r.wins===1?'':'s')+' won this run</small></div>'

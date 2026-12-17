@@ -516,18 +516,28 @@ function renderSeason(){
   const cur=current.ledger;
 
   // 1 · THIS RUN
-  let html='<div class="section-title"><span>This run — '+current.label+'</span><span class="runpill">'+current.played+' of '+RUN_WEEKS+' played · squares up after Week '+current.last+'</span></div>'+
+  /* THE SEASON ENDS WITH THE SUPER BOWL (2026-12-16). The last run is three weeks (21–23), so the
+     count reads off the run's own size, not "of 4"; and once it is squared there is no next run to
+     start at $0 — the board says the season is complete, and the last run shows once, under
+     Squared up below. */
+  let html;
+  if(current.seasonOver){
+    html='<div class="section-title"><span>Season complete</span><span class="runpill">all squared up</span></div>'+
+      '<div class="card"><div style="padding:14px;color:var(--muted);font-size:13px">The season is complete and every run is squared up. The runs are below, and the season total is at the bottom.</div></div>';
+  } else {
+  html='<div class="section-title"><span>This run — '+current.label+'</span><span class="runpill">'+current.played+' of '+current.size+' played · squares up after Week '+current.last+'</span></div>'+
     '<div class="card tblwrap">';
   if(cur.rows.length){
     html+=ledgerTable(cur.rows,'At square-up')+
       '<div class="ledgerkey"><b>Black gets · Red pays.</b> $'+WEEKLY_STAKE+' a week — the winner takes the pot, a tie splits it. '+
-      'Everyone settles up after Week '+current.last+'; then this starts again at $0'+unsettledNote(cur)+'.</div>'+
+      'Everyone settles up after Week '+current.last+(current.last<SEASON_WEEKS?'; then this starts again at $0':', the end of the season')+unsettledNote(cur)+'.</div>'+
       weekList(current.weeks);
   } else {
     html+='<div style="padding:14px;color:var(--muted);font-size:13px">No weeks played in this run yet — everyone starts at <b>$0</b>. '+
       '$'+WEEKLY_STAKE+' a week, winner takes the pot, ties split it; the crew squares up after Week '+current.last+'.</div>';
   }
   html+='</div>';
+  }
 
   // 2 · SQUARED UP — newest first, one line each, open for the detail
   const squared=runs.filter(r=>r.squared).reverse();

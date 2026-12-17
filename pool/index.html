@@ -193,11 +193,15 @@ const esc=s=>String(s??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt
     const lastTop=lastSq&&lastSq.ledger.rows[0];
     const sqNote=lastSq?' '+lastSq.label+' squared up'+(lastTop&&lastTop.net>0?' — '+esc(lastTop.name)+' came out '+fmtMoney(lastTop.net):'')+'.':'';
     const body=document.getElementById('fb-body');
-    if(!cur.rows.length){
+    /* The season ends with the Super Bowl (2026-12-16): once the last run (21–23) is squared there
+       is no next run, so the card says the season is complete instead of "starts at $0". */
+    if(current.seasonOver){
+      body.innerHTML='<div class="lempty"><b>Season complete</b> — every run is squared up.'+sqNote+'<br>The season total is on the board.</div>';
+    } else if(!cur.rows.length){
       body.innerHTML='<div class="lempty"><b>This run: '+current.label+'</b> — no weeks played yet, everyone starts at $0.'+sqNote+'<br>'+
         '<b>$'+WEEKLY_STAKE+' a week</b>, winner takes the pot, ties split it.</div>';
     } else {
-      body.innerHTML='<div class="lempty" style="padding-bottom:10px"><b>This run: '+current.label+'</b> · '+current.played+' of '+RUN_WEEKS+' played · squares up after Week '+current.last+'</div>'+
+      body.innerHTML='<div class="lempty" style="padding-bottom:10px"><b>This run: '+current.label+'</b> · '+current.played+' of '+current.size+' played · squares up after Week '+current.last+'</div>'+
         cur.rows.map((r,i)=>
         '<div class="srow'+(i===0&&r.net>0?' lead':'')+'">'+
           '<span class="rank">'+(i+1)+'</span>'+

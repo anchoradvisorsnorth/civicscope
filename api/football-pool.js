@@ -10,7 +10,7 @@
 const CODE = () => process.env.FOOTBALL_POOL_CODE;
 // Bump on every change to this file — GET ?ver=1 returns it, so the LIVE function build is verifiable
 // (the Vercel webhook has served stale function builds before; see CLAUDE.md deploy gotcha 2026-07-16).
-const VER = '3.26.0-season-end';  // season = ET year with Jan–Mar in the year before; lock reminder silent after week 19 and Feb 15–Jul 31; notify_change sends the changelog from the roster (2026-12-16)
+const VER = '3.27.0-super-bowl';  // the season ends with the Super Bowl (week 23): lock reminder silent after week 23, and holds week 23 until Super Bowl week (2026-12-16)
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -1106,21 +1106,37 @@ export default async function handler(req, res) {
          silent; a real draft beside one is the week named. Pure, so the gate can run it.
          ⛔ NOTHING TO BUILD IS NOT "NO WEEK IS BUILT" (2026-12-16, same day). After the season that
          line would go out every Thursday until August. With no open week it is now silent once
-         regular week 19 (NFL week 18, the last) is final — the postseason is the commissioner's
+         regular week 19 (NFL week 18; week 23 since the Super Bowl change below) is final — the postseason is the commissioner's
          choice, not a deadline — and in the off-season, Feb 15 through Jul 31 ET. A real unlocked
-         draft with games is still named in any month. `now` is passed in to keep this pure. */
+         draft with games is still named in any month. `now` is passed in to keep this pure.
+         ⛔ THE SEASON ENDS WITH THE SUPER BOWL (Keith, 2026-12-16: "The NFL superbowl will be the
+         end of the season"). The last regular-numbered week is 23 (the Super Bowl), not 19, so
+         "no week is built" stops once Week 23 is final. And the Super Bowl comes two weeks after
+         the Conference Championships with an empty Sunday between: once Week 22 is final, Week 23
+         is not due until Super Bowl week, so neither the "not built" nor the "not locked" nudge
+         for it goes out unless the next second Sunday of February (ET) is within 6 days. For
+         2027: silent Thursday Feb 4, nudges Thursday Feb 11. */
       const lockReminderMessage = (rows, now = new Date()) => {
         const weeks = (rows || []).filter(r => /^\d{4}-(w\d+|pre\d+|post\d+)$/.test(r.slug));
         const open = weeks.filter(w => !w.data?.finalized
           && (w.data?.slateLocked || (w.data?.games || []).length > 0));
-        const unlocked = open.filter(w => !w.data?.slateLocked);
+        const fin = (n) => weeks.some(w => w.slug.endsWith('-w' + n) && w.data?.finalized);
+        const et = etParts(now), md = et.m * 100 + et.day;
+        let sbHold = false;
+        if (fin(22) && !fin(23)) {
+          const today = Date.UTC(et.y, et.m - 1, et.day);
+          const secondSun = (y) => { const d1 = new Date(Date.UTC(y, 1, 1)).getUTCDay(); return Date.UTC(y, 1, 1 + (7 - d1) % 7 + 7); };
+          let sb = secondSun(et.y);
+          if (sb < today) sb = secondSun(et.y + 1);
+          sbHold = (sb - today) / 864e5 > 6;
+        }
+        const unlocked = open.filter(w => !w.data?.slateLocked && !(sbHold && /-w23$/.test(w.slug)));
         if (unlocked.length) {
           const w = unlocked[0];
           const n = (w.data?.games || []).length;
           return `The Pool: ${w.data?.label || w.slug} is built (${n} game${n === 1 ? '' : 's'}) but NOT locked — it is due by 9:30 this morning. Lock it so the group can pick: app.civicscope.io/pool/commish`;
         }
-        if (!open.length && weeks.some(w => /-w19$/.test(w.slug) && w.data?.finalized)) return null;
-        const et = etParts(now), md = et.m * 100 + et.day;
+        if (!open.length && (fin(23) || sbHold)) return null;
         if (!open.length && md >= 215 && md <= 731) return null;
         if (!open.length) {
           return `The Pool: no week is built yet and the slate is due by 9:30 this morning. Build and lock it at app.civicscope.io/pool/commish`;

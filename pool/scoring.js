@@ -596,18 +596,27 @@ function seasonLedger(weeks) {
    cent-splitting — so every run is zero-sum on its own and the runs sum to the season.
    ───────────────────────────────────────────────────────────────────────────── */
 const RUN_WEEKS = 4;
+/* THE SEASON ENDS WITH THE SUPER BOWL (Keith, 2026-12-16: "The NFL superbowl will be the end of
+   the season"). Pool week N is NFL week N−1, so pool 19 = NFL week 18, 20 = Wild Card,
+   21 = Divisional, 22 = Conference Championships, 23 = the Super Bowl. Runs of four therefore end
+   17–20 and then a short run 21–23, which squares up when its three weeks are final. Before this
+   the last run was "Weeks 21–24" and could never square up, because there is no week 24. */
+const SEASON_WEEKS = 23;
 
 // `2026-w05` → 5; anything without a week number → null.
 function weekNumOf(w) {
   const m = /-w(\d+)$/i.exec(String((w && w.slug) || ''));
   return m ? Number(m[1]) : null;
 }
-const runOf = (w) => { const n = weekNumOf(w); return n ? Math.ceil(n / RUN_WEEKS) : null; };
+// A week numbered above SEASON_WEEKS belongs to no run (seasonLedger still counts its money).
+const runOf = (w) => { const n = weekNumOf(w); return n && n <= SEASON_WEEKS ? Math.ceil(n / RUN_WEEKS) : null; };
 
 /* Returns { runs, current } — `runs` oldest first, each
-     { run, first, last, label, weeks, played, squared, ledger },
+     { run, first, last, size, label, weeks, played, squared, ledger },
    and `current` the run still being played: the first one not yet squared up, or — when every
-   run so far is squared — the next one, empty, so the page can say "everyone starts at $0". */
+   run so far is squared — the next one, empty, so the page can say "everyone starts at $0".
+   Once the run holding SEASON_WEEKS is squared there is no next run (2026-12-16): `current` is
+   that last run with `seasonOver: true`, and no run ever starts above SEASON_WEEKS. */
 function runLedgers(weeks) {
   const byRun = {};
   for (const w of (weeks || [])) {
@@ -615,18 +624,20 @@ function runLedgers(weeks) {
     if (r) (byRun[r] = byRun[r] || []).push(w);
   }
   const mk = (r, ws) => {
-    const first = (r - 1) * RUN_WEEKS + 1, last = r * RUN_WEEKS;
+    const first = (r - 1) * RUN_WEEKS + 1, last = Math.min(r * RUN_WEEKS, SEASON_WEEKS);
     ws = (ws || []).slice().sort((a, b) => weekNumOf(a) - weekNumOf(b));
     const finals = ws.filter(w => w.finalized);
     const nums = new Set(finals.map(weekNumOf));
     let squared = true;
     for (let n = first; n <= last; n++) if (!nums.has(n)) squared = false;
-    return { run: r, first, last, label: 'Weeks ' + first + '–' + last, weeks: ws,
+    return { run: r, first, last, size: last - first + 1, label: 'Weeks ' + first + '–' + last, weeks: ws,
              played: finals.length, squared, ledger: seasonLedger(ws) };
   };
   const nums = Object.keys(byRun).map(Number).sort((a, b) => a - b);
   const runs = nums.map(r => mk(r, byRun[r]));
   let current = runs.find(x => !x.squared);
+  const lastRun = Math.ceil(SEASON_WEEKS / RUN_WEEKS);
+  if (!current && nums.length && nums[nums.length - 1] >= lastRun) current = { ...runs[runs.length - 1], seasonOver: true };
   if (!current) current = mk((nums.length ? nums[nums.length - 1] : 0) + 1, []);
   return { runs, current };
 }
@@ -648,7 +659,7 @@ if (typeof module !== 'undefined' && module.exports) {
     coverOf, scoreFor, marketLabel, weekPoints, boardOrder, slateOrder, unanimousPicks,
     rankOf, espnGameUrl, teamLabel, gameTitle, gameTitleHtml, leagueBadge,
     WEEKLY_STAKE, weekWinners, weekEntrants, seasonLedger, fmtMoney,
-    RUN_WEEKS, weekNumOf, runOf, runLedgers,
+    RUN_WEEKS, SEASON_WEEKS, weekNumOf, runOf, runLedgers,
     liveScores, dayList, slateWindow,
   };
 }

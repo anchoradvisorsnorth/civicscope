@@ -176,7 +176,7 @@
            (the week after the last finished one), and the two loader boxes are loader-only,
            prefilled from ESPN's own calendar for the coming weekend. -->
       <div class="row">
-        <label>Pool week <input class="sm" id="poolweek" type="number" value="1" min="1" max="19" oninput="onWeekIdentChange()"></label>
+        <label>Pool week <input class="sm" id="poolweek" type="number" value="1" min="1" max="23" oninput="onWeekIdentChange()"></label>
         <label>Season <input class="sm" id="season" type="number" value="2026" oninput="onWeekIdentChange()"></label>
         <label>Type <select id="seasontype" onchange="onTypeChange()">
           <option value="1">Preseason</option>
@@ -185,7 +185,7 @@
         </select></label>
       </div>
       <div class="row">
-        <label>NFL week <input class="sm" id="nflweek" type="number" value="1" min="1" max="18"></label>
+        <label>NFL week <input class="sm" id="nflweek" type="number" value="1" min="1" max="22"></label>
         <label>College week <input class="sm" id="cfbweek" type="number" value="1" min="1" max="22"></label>
         <button class="btn gray" onclick="loadGames('nfl')">Load NFL games</button>
         <button class="btn gray" onclick="loadGames('cfb')">Load college games</button>
@@ -667,7 +667,44 @@ function cfbBowlWindow(j,wk){
     const bowl=pe.find(e=>/bowl/i.test(String(e.label||e.alternateLabel||'')))||pe[0];
     if(!bowl)return null;
     const DAY=864e5, lo=S+(n-L)*7*DAY+DAY;
-    return {lo,hi:lo+7*DAY,value:String(bowl.value)};
+    // `end` = when ESPN's bowl entry ends; the weekend line says "no college games" after it.
+    return {lo,hi:lo+7*DAY,value:String(bowl.value),end:Date.parse(bowl.endDate)};
+  }catch(e){return null;}
+}
+/* NFL WEEKS PAST THE REGULAR SEASON ARE PLAYOFF ROUNDS (2026-12-16, Keith: "The NFL superbowl will
+   be the end of the season"). ESPN's NFL regular season ends at its last "Week N" (18); after that
+   season type 3 carries one entry per round — Wild Card, Divisional Round, Conference
+   Championships, Super Bowl — and some years a Pro Bowl entry, which is skipped. So NFL box week
+   L+1 is the first round, L+2 the second, and so on, all read from the calendar ESPN sends with
+   every answer: no round name, week number or date is written here. playoffRounds gives {L, rounds};
+   nflPlayoffRound(j,wk) the round for a box week (null = not a playoff week); nflPlayoffAt(j,t) the
+   box week whose round's dates contain the moment t (the weekend line uses it). */
+function playoffRounds(j){
+  const cal=(((j&&j.leagues)||[])[0]||{}).calendar||[];
+  const reg=cal.find(c=>String(c.value)==='2'), post=cal.find(c=>String(c.value)==='3');
+  let L=0;
+  for(const e of (reg&&reg.entries)||[]){
+    const m=/^\s*week\s*(\d+)\s*$/i.exec(String(e.label||e.alternateLabel||''));
+    if(m&&+m[1]>L)L=+m[1];
+  }
+  const rounds=((post&&post.entries)||[]).filter(e=>!/pro\s*bowl/i.test(String(e.label||e.alternateLabel||'')));
+  return {L,rounds};
+}
+function nflPlayoffRound(j,wk){
+  try{
+    const n=+wk; if(!Number.isInteger(n))return null;
+    const {L,rounds}=playoffRounds(j);
+    if(!L||n<=L)return null;
+    const e=rounds[n-L-1]; if(!e)return null;
+    return {week:n,value:String(e.value),label:String(e.label||e.alternateLabel||'')};
+  }catch(e){return null;}
+}
+function nflPlayoffAt(j,t){
+  try{
+    const {L,rounds}=playoffRounds(j);
+    if(!L)return null;
+    const i=rounds.findIndex(e=>Date.parse(e.startDate)<=t&&t<=Date.parse(e.endDate));
+    return i<0?null:{week:L+i+1,label:String(rounds[i].label||rounds[i].alternateLabel||'')};
   }catch(e){return null;}
 }
 async function loadGames(league){
@@ -693,22 +730,34 @@ async function loadGames(league){
     /* A COLLEGE WEEK PAST THE REGULAR SEASON (2026-12-16) — see cfbBowlWindow. The first answer
        still carries ESPN's whole calendar, so it names the bowl entry; ask for that and keep only
        this pool week's seven days. A game that has already kicked off is left out: adding one would
-       put the slate's deadline in the past. Every other path (NFL, regular weeks, preseason, Type
-       Postseason) never enters here. */
-    let bowl=null, bowlStarted=0;
-    if(league==='cfb'&&stype==='2'){
-      const bw=cfbBowlWindow(j,wk);
-      if(bw){
-        const jb=await(await fetch(SB.cfb+'?seasontype=3&week='+bw.value+'&dates='+season+'&groups=80',{cache:'no-store'})).json();
-        const inWin=(jb.events||[]).filter(e=>{
+       put the slate's deadline in the past. Every other path (regular weeks, preseason, Type
+       Postseason) never enters here.
+       AN NFL WEEK PAST THE REGULAR SEASON (same day) is the matching playoff round (nflPlayoffRound),
+       read the same way. A game whose teams are not set yet ("TBD" — ESPN lists next week's round
+       as placeholders) is left out and counted, bowl or playoff, because a pick on "TBD" means
+       nothing and its spread is not real. */
+    let bowl=null, playoff=null, postStarted=0, postTbd=0;
+    if(stype==='2'){
+      const bw=league==='cfb'?cfbBowlWindow(j,wk):null;
+      const pr=league==='nfl'?nflPlayoffRound(j,wk):null;
+      if(bw||pr){
+        const jb=await(await fetch(bw
+          ? SB.cfb+'?seasontype=3&week='+bw.value+'&dates='+season+'&groups=80'
+          : SB.nfl+'?seasontype=3&week='+pr.value+'&dates='+season,{cache:'no-store'})).json();
+        const side=(cs,h)=>cs.find(x=>x&&x.homeAway===h&&x.team);
+        const ok=(jb.events||[]).filter(e=>{
           const c=e&&(e.competitions||[])[0], cs=(c&&c.competitors)||[];
-          if(!cs.some(x=>x&&x.homeAway==='home'&&x.team)||!cs.some(x=>x&&x.homeAway==='away'&&x.team))return false;
+          if(!side(cs,'home')||!side(cs,'away'))return false;
+          if(!bw)return true;
           const t=Date.parse(e.date); return t>=bw.lo&&t<bw.hi;
         });
+        const tbd=e=>{const cs=e.competitions[0].competitors; return [side(cs,'home'),side(cs,'away')].some(x=>/^tbd$/i.test(String(x.team.abbreviation||'').trim()));};
+        const set=ok.filter(e=>!tbd(e));
+        postTbd=ok.length-set.length;
         const state=e=>{const s=e.status||(e.competitions[0]||{}).status; return s&&s.type&&s.type.state;};
-        const fresh=inWin.filter(e=>{const s=state(e); return !s||s==='pre';});
-        bowlStarted=inWin.length-fresh.length;
-        bowl=bw; j=Object.assign({},jb,{events:fresh});
+        const fresh=set.filter(e=>{const s=state(e); return !s||s==='pre';});
+        postStarted=set.length-fresh.length;
+        bowl=bw; playoff=pr; j=Object.assign({},jb,{events:fresh});
       }
     }
     /* (History: a Monday-exclusion filter used to REASSIGN this, and as a const it threw on every
@@ -750,14 +799,22 @@ async function loadGames(league){
       ? ` <span class="muted">(ESPN wk ${askedWeek}${espnLabel?' — '+esc(espnLabel):''}${derived?'':', offset assumed — ESPN sent no calendar'})</span>` : '');
     /* The bowl line says what it is in plain words — a bowl week, which dates, how many were left
        out for having started — so Mike can see it is the week he meant before he saves anything. */
-    if(bowl){
-      const left=bowlStarted?` ${bowlStarted} game${bowlStarted===1?' has':'s have'} already started and ${bowlStarted===1?'was':'were'} left out.`:'';
-      const range=dfmt(bowl.lo)+'–'+dfmt(bowl.hi-864e5);
+    if(bowl||playoff){
+      const left=(postStarted?` ${postStarted} game${postStarted===1?' has':'s have'} already started and ${postStarted===1?'was':'were'} left out.`:'')
+        +(postTbd?` ${postTbd} game${postTbd===1?' is':'s are'} left out because the teams are not set yet.`:'');
       const priced=evs.filter(g=>g.line!=null).length, unpriced=evs.length-priced;
-      document.getElementById('loadstat').innerHTML=evs.length
-        ? `${evs.length} college bowl game${evs.length===1?'':'s'} loaded for Week ${esc(wk)}`+(span?' · <b>'+span+'</b>':'')
-          +` (${priced} with live spreads${unpriced?', '+unpriced+' unpriced — use PK':''}).`+left
-        : `<b style="color:#b42318">No bowl games are left to play</b> for Week ${esc(wk)} (${range}).`+left;
+      const tail=(span?' · <b>'+span+'</b>':'')+` (${priced} with live spreads${unpriced?', '+unpriced+' unpriced — use PK':''}).`+left;
+      if(bowl){
+        const range=dfmt(bowl.lo)+'–'+dfmt(bowl.hi-864e5);
+        document.getElementById('loadstat').innerHTML=evs.length
+          ? `${evs.length} college bowl game${evs.length===1?'':'s'} loaded for Week ${esc(wk)}`+tail
+          : `<b style="color:#b42318">No bowl games are left to play</b> for Week ${esc(wk)} (${range}).`+left;
+      } else {
+        // The NFL box's number, said as such: NFL week 19 is pool week 20.
+        document.getElementById('loadstat').innerHTML=evs.length
+          ? `${evs.length} NFL ${esc(playoff.label)} game${evs.length===1?'':'s'} loaded for NFL week ${esc(wk)}`+tail
+          : `<b style="color:#b42318">No NFL ${esc(playoff.label)} games are ready to load</b> for NFL week ${esc(wk)}.`+left;
+      }
     } else if(!evs.length){
       document.getElementById('loadstat').innerHTML=
         `<b style="color:#b42318">ESPN returned no ${league.toUpperCase()} games</b> for ${asked}, ${season}`
@@ -772,8 +829,10 @@ async function loadGames(league){
 /* The NFL preseason the crew plays is weeks 1–3; the Hall of Fame game is 0 here, NOT 1, because
    this box holds the POOL's week number and loadGames() translates it to ESPN's. It used to allow
    1–4 (ESPN's own range) with no translation, which is exactly how "preseason week 1" served the
-   Hall of Fame game. Regular season: pool weeks 1–19, NFL weeks 1–18 (pool week N = NFL week N−1,
-   so NFL week 18 is pool week 19 — 2026-12-16). Postseason 1–5. */
+   Hall of Fame game. Regular season: pool weeks 1–23, NFL weeks 1–22 (pool week N = NFL week N−1,
+   so NFL week 18 is pool week 19, and the NFL box's 19–22 are the playoff rounds: Wild Card,
+   Divisional, Conference Championships, Super Bowl — the season ends with the Super Bowl,
+   2026-12-16). Postseason 1–5. */
 /* ONE FUNCTION OWNS THE WEEK'S IDENTITY. Season + type + week number → the slug and the label,
    everywhere, always the same way. Nothing else may invent one. */
 function weekIdent(){
@@ -828,12 +887,14 @@ function onWeekIdentChange(){
 /* The pool-week box and the NFL loader box share one range per season type: preseason 0–3
    (0 = Hall of Fame), postseason 1–5. Regular is the one place they differ (2026-12-16): the pool
    counts from college's opening weekend, one ahead of the NFL, so NFL week 18 is pool week 19 —
-   pool box 1–19, NFL box 1–18. With one shared 18 the season's last week could not be built. */
+   pool box 1–19, NFL box 1–18. With one shared 18 the season's last week could not be built.
+   The season now runs through the Super Bowl (2026-12-16): pool box 1–SEASON_WEEKS (23), NFL box
+   one less (22), where 19–22 are the playoff rounds loadGames reads from ESPN's calendar. */
 function applyTypeRanges(t){
   for(const id of ['poolweek','nflweek']){
     const el=document.getElementById(id);
     el.min = t==='1' ? 0 : 1;
-    el.max = t==='1' ? 3 : (t==='3' ? 5 : (id==='poolweek' ? 19 : 18));
+    el.max = t==='1' ? 3 : (t==='3' ? 5 : (id==='poolweek' ? SEASON_WEEKS : SEASON_WEEKS-1));
     if(+el.value > +el.max) el.value = el.max;
     if(+el.value < +el.min) el.value = el.min;
   }
@@ -848,7 +909,7 @@ function onTypeChange(){
      switching to it to find the bowls is what moved Mike off his Week 16 draft into an empty one.
      Bowl games for the week being built load with Type on Regular (cfbBowlWindow). */
   if(t==='3'){
-    document.getElementById('loadstat').innerHTML='Postseason starts a <b>SEPARATE pool week</b>, not the one you were building. College bowl games for the current week load with Type on <b>Regular</b>: set the College week box and Load college games.';
+    document.getElementById('loadstat').innerHTML='Postseason starts a <b>SEPARATE pool week</b>, not the one you were building. College bowl games <b>and</b> NFL playoff games for the current week load with Type on <b>Regular</b>: set the College or NFL week box and Load.';
   }
   onWeekIdentChange();
 }
@@ -1303,14 +1364,14 @@ async function forceFinalize(s){
   }catch(e){}
 }
 /* THE WEEK AFTER THE LAST ONE BUILT. Read from the week list (`?list=<season>`), regular-season
-   rows only: the highest `YYYY-wNN` plus one, capped at 19 — pool week 19 is NFL week 18, the last
-   regular week (2026-12-16; this was 18, which would have stopped the season a week short). Null
-   when the season has no regular week yet (nothing to count from) or is at 19 (nothing after it —
-   the postseason is a choice the commissioner makes with the Type box, not something to guess). */
+   rows only: the highest `YYYY-wNN` plus one, capped at SEASON_WEEKS (pool/scoring.js) — 23, the
+   Super Bowl, since 2026-12-16 ("The NFL superbowl will be the end of the season"; the cap was 18,
+   then 19 earlier the same day). Null when the season has no regular week yet (nothing to count
+   from) or is at the last week (nothing after it). */
 function nextRegularWeek(){
   const nums=weekIndex.map(w=>{const m=/^\d{4}-w(\d+)$/.exec(String(w.slug||''));return m?+m[1]:0;});
   const max=nums.length?Math.max(...nums):0;
-  if(!max||max>=19)return null;
+  if(!max||max>=SEASON_WEEKS)return null;
   return max+1;
 }
 /* WHICH ESPN WEEK COVERS A GIVEN MOMENT. ESPN publishes its calendar in every scoreboard
@@ -1367,7 +1428,18 @@ async function primeLoaderWeeks(){
          window holds the Saturday (cfbBowlWindow), up to the box's own limit. */
       if(!r&&lg==='cfb'){
         const t=Date.parse(at), top=+document.getElementById(box).max||22;
+        /* After the bowl entry ends, or past the last week the box can reach, there are simply no
+           college games that weekend (2026-12-16) — a plain answer, not a failed read. */
+        const last=cfbBowlWindow(j,top);
+        if(last&&(t>last.end||t>=last.hi)){ out.push('no college games this weekend'); continue; }
         for(let w=1;w<=top&&!r;w++){ const bw=cfbBowlWindow(j,w); if(bw&&bw.lo<=t&&t<bw.hi){ r={week:String(w)}; note=' (bowl games)'; } }
+      }
+      /* Past NFL week 18 the Sunday falls in a playoff round (2026-12-16): the box gets that round's
+         week (19 Wild Card … 22 Super Bowl), named. The empty Sunday before the Super Bowl sits
+         inside ESPN's Super Bowl entry, so it already names the Super Bowl week. */
+      if(!r&&lg==='nfl'){
+        const p=nflPlayoffAt(j,Date.parse(at));
+        if(p){ r={week:String(p.week)}; note=` (${esc(p.label)})`; }
       }
       if(!r)throw new Error('no calendar entry covers '+at);
       document.getElementById(box).value=r.week;
