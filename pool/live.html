@@ -134,6 +134,9 @@ async function currentWeek(){
 }
 
 function deadlineBar(wk){
+  /* A finished week is not live (2026-12-16). load() already puts "Final 🏆 <winner>" on top, so
+     there is nothing to add; a finished week with no winner recorded still says it is over. */
+  if(wk.finalized)return wk.weeklyWinner?'':'<div class="dl shut"><div><div class="k">Final</div><div class="v">This week is finished</div></div></div>';
   if(!wk.deadline)return '';
   const shut=Date.now()>=Date.parse(wk.deadline);
   const when=new Date(wk.deadline).toLocaleString('en-US',{timeZone:'America/New_York',weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
