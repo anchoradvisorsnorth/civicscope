@@ -1,6 +1,15 @@
 <!DOCTYPE html>
 <!--
-  civicscope-water/review.html — WELL TESTING, the Operator-In-Charge's side.  v1.14.6-oic
+  civicscope-water/review.html — WELL TESTING, the Operator-In-Charge's side.  v1.15.0-oic
+
+  v1.15.0 (2026-12-24, owner's decision "reports should need a sign-in"; server 1.17.0) — the
+  month and report reads now need a sign-in enrolled for this town (or the ops code, for scripts).
+  A signed-out visitor sees a "Sign in to see this town's water reports" panel and no records; its
+  button goes to the town's sign-in page with ?next= set to this exact address, so a reminder link
+  (?wssn=&m=&view=report) lands back on the same month after sign-in. A signed-in person who is not
+  enrolled for this town sees a plain "no access" panel. If a sign-in runs out while the page is
+  open, the next read says "Sign in to see this water system's reports" where its error would show,
+  and a reload shows the sign-in panel. Nothing else on the page changed.
 
   v1.14.6 (2026-12-17, the full Well Testing review of that date, fixes batch 1; server 1.16.1) — a
   bacti result of absent / negative / not detected is clean, not an error (the report builder's own
@@ -273,13 +282,17 @@
   .chip:hover{border-color:var(--navy);color:var(--navy)}
   .chip.on{background:var(--navy);border-color:var(--navy);color:#fff}
   .quote{border-left:3px solid #cbd5e1;padding:2px 0 2px 12px;margin:10px 0;color:#475569;font-size:13.5px}
-  /* Who is looking. Reads on this page are open by design (Keith: "dont gate her access at all")
-     and the gate lives on the village hub — but a page that can reach a correction has to say
-     whose name would go on it, and offer the sign-in when nobody is. */
+  /* Who is looking. Since v1.15.0 (2026-12-24) the records on this page need a sign-in enrolled for
+     the town; the sign-in itself still lives on the village hub. The header says whose name would go
+     on a correction, and offers the sign-in when nobody is signed in. */
   header .who{font-size:12.5px;color:#cbd5e1;display:flex;align-items:center;gap:8px;white-space:nowrap}
   header .who img{width:22px;height:22px;border-radius:50%}
   header .who b{color:#fff;font-weight:600}
   header .who a{border:0;padding:0;text-decoration:underline;color:#cbd5e1}
+  /* v1.15.0: the signed-out and no-access panels — the same shape as the town settings page's */
+  .panel{max-width:640px;margin:30px auto;padding:22px}
+  .panel h2{font-size:17px;color:var(--ink);margin:0 0 10px;letter-spacing:0}
+  .panel p{margin:0 0 12px}
   @media(max-width:640px){ header{padding:12px 14px} main{padding:14px 12px 50px} header .who{display:none} }
   /* Phone (DM-2, 2026-11-17): the title block takes its own full-width row and the two links wrap
      onto the row below it, so neither link is clipped at 320px. The block's flex:1 is inline, hence !important. */
@@ -392,14 +405,20 @@ const usDate = (iso) => {
 // ("Recomputed after 2026-08-31 was entered…"). Rewritten on display; the stored text is untouched.
 const usText = (t) => String(t == null ? '' : t).replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, (_, Y, M, D) => `${Number(M)}/${Number(D)}/${Y}`);
 
-// Read-only, and no access code: `month` is one of the three actions the API serves ungated.
+/* v1.15.0 (2026-12-24): the month and report reads need a sign-in enrolled for this town. The browser
+   sends the session cookie by itself (same site). A refusal keeps its HTTP status and the server's
+   flag (needsSignIn on a 401, notEnrolled on a 403) so the page can show the right panel. */
 const post = async (b) => {
   const r = await fetch(API, { method:'POST', headers:{'Content-Type':'application/json'},
                                body: JSON.stringify({ wssn: WSSN, ...b }) });
   const j = await r.json().catch(() => ({}));
   // A refusal carries its sentence in `msg` when it has one ("already recorded as filed, with
   // different bytes…") and a code in `error`; the sentence is the thing worth showing a person.
-  if (!r.ok) throw new Error(j.msg || j.error || `error ${r.status}`);
+  if (!r.ok) {
+    const e = new Error(j.msg || j.error || `error ${r.status}`);
+    e.status = r.status; e.needsSignIn = j.needsSignIn === true; e.notEnrolled = j.notEnrolled === true;
+    throw e;
+  }
   return j;
 };
 const fmtWhen = (iso) => { try { return new Date(iso).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }); } catch { return String(iso); } };
@@ -2055,11 +2074,12 @@ async function saveEditor(el) {
 }
 
 /* ── WHO IS LOOKING ────────────────────────────────────────────────────────────────────────────
-   Reads on this page stay open (Keith, 2026-08-19: "dont gate her access at all"), and the
-   sign-in gate lives on the village hub, which is where Keith put it on 2026-08-25. But this page
-   is where a correction gets started, and correcting a day now requires an identified person —
-   it supersedes a row sitting under a report signed under 1976 PA 399. So the header says whose
-   name would go on one, and offers the sign-in when the answer is nobody.
+   Reads on this page were open until v1.15.0 (Keith, 2026-08-19: "dont gate her access at all").
+   Since 2026-12-24 (Keith: "reports should need a sign-in") the records need a sign-in enrolled for
+   this town; the sign-in itself still lives on the village hub, where Keith put it on 2026-08-25.
+   This page is also where a correction gets started, and correcting a day requires an identified
+   person — it supersedes a row sitting under a report signed under 1976 PA 399. So the header says
+   whose name would go on one, and offers the sign-in when the answer is nobody.
 
    Deliberately non-blocking: it renders after the records, never in front of them, and a failure
    here leaves the page exactly as useful as it was before sign-in existed. */
@@ -2084,7 +2104,10 @@ const signInHref = () => HUB ? `${HUB}?next=${encodeURIComponent(location.pathna
    valid answer arrives (fillHub below). The lookup gives up after HUB_WAIT_MS; a slow, failed or
    missing answer leaves that wording in place. The default supply never asks (no request, no wait). */
 const HUB_WAIT_MS = 3000;
-async function learnHub() {
+/* v1.15.0: asked once and shared — the signed-out panel waits for the same answer paintWho() asked for. */
+let HUB_ASKED = null;
+const learnHub = () => (HUB_ASKED ||= askHub());
+async function askHub() {
   if (WSSN === WSSN_DEFAULT) return;
   const ctl = typeof AbortController === 'function' ? new AbortController() : null;
   const timer = setTimeout(() => { if (ctl) ctl.abort(); }, HUB_WAIT_MS);
@@ -2159,12 +2182,47 @@ async function paintWho() {
    controls never appeared on first paint and only showed up if something re-rendered. Both are
    started together and the render waits; a sign-in lookup that FAILS still renders the page,
    read-only, which is what it was before any of this existed. */
-Promise.all([load(), paintWho().catch(() => null)])
-  .then(([d]) => { render(d); })
-  .catch((e) => {
+/* ── SIGNED OUT, OR NOT ENROLLED HERE (v1.15.0, 2026-12-24) ───────────────────────────────────────
+   The server refused the records: 401 = nobody signed in (or the sign-in ran out), 403 = signed in,
+   but not for this town. Either way NO record is drawn — the panel replaces the loading banner and
+   the sections stay hidden. The Sign in button goes to the town's own page with ?next= set to this
+   exact address (wssn, month and view included), so the person lands back on the same month. */
+async function showAccessPanel(e) {
   $('sections').hidden = true;
-  $('top').innerHTML = `<div class="banner err"><b>Could not load</b>${esc(e.message)}</div>`;
+  $('navOther').style.display = 'none';
+  $('hdrSub').textContent = `WSSN ${WSSN}`;
+  if (e.status === 403) {
+    const person = ME ? (ME.name || ME.email || 'someone') : 'someone';
+    $('top').innerHTML = `<div class="card panel" id="noAccessPanel">
+      <h2>You do not have access to this town's water reports</h2>
+      <p>You are signed in as <b>${esc(person)}</b>, but that sign-in is not enrolled for this water system (WSSN ${esc(WSSN)}).
+      Ask your town's admin, or CivicScope (<a href="mailto:info@civicscope.io">info@civicscope.io</a>), if you need access.</p>
+    </div>`;
+    return;
+  }
+  await learnHub();
+  const href = signInHref();
+  $('top').innerHTML = `<div class="card panel" id="signInPanel">
+    <h2>Sign in to see this town's water reports</h2>
+    <p>The daily records and the monthly reports are for the town's office staff. Sign in with the Google account your town enrolled.</p>
+    ${href ? `<p><a class="btn" id="signInBtn" href="${esc(href)}">Sign in</a></p>
+    <p class="muted">After you sign in, this page opens again on the same month.</p>`
+    : `<p class="muted" id="noHubNote">Sign in on your town's CivicScope page, then come back to this address.</p>`}
+  </div>`;
+}
+
+const LOADING = load();
+const WHO_KNOWN = paintWho().catch(() => null);
+Promise.all([LOADING, WHO_KNOWN])
+  .then(([d]) => { render(d); })
+  .catch(async (e) => {
+  $('sections').hidden = true;
   $('hdrSub').textContent = '';
+  if (e && (e.status === 401 || e.status === 403)) {
+    await WHO_KNOWN;
+    return showAccessPanel(e);
+  }
+  $('top').innerHTML = `<div class="banner err"><b>Could not load</b>${esc(e.message)}</div>`;
 });
 </script>
 </body>

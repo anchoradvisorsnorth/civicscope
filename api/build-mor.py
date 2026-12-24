@@ -36,8 +36,8 @@ under `water_supplies.mor_template`, together with the formula map extracted fro
 A supply on a Class C form, or in another state, is a new key in that bucket and a column value —
 never a branch in this file.
 
-IT READS THE MONTH THROUGH THE API, NEVER POSTGRES. The month comes through the API's own ungated
-`month` action and the template out of storage. Generating a report is not filing one: what
+IT READS THE MONTH THROUGH THE API, NEVER POSTGRES. The month comes through the API's own `month`
+action (open until 2026-12-24; since then read with the ops code) and the template out of storage. Generating a report is not filing one: what
 Michelle sends to EGLE is this file after she has added her Cover comments and signed it, and
 recording THAT is `record_filing` in api/water-ops.js, which takes the bytes she actually sent
 rather than the bytes we guessed she would.
@@ -63,11 +63,21 @@ two things: what a generated workbook SAYS is stored with the generation, and wh
 actually SENT is read out of the file she uploads when she marks a month as filed. One cell map,
 one file, both directions — a second copy in a script on a laptop is how a filing recorded from
 the wrong cells goes unnoticed.
+
+⛔ GENERATE AND EXTRACT NEED A SIGN-IN (owner's decision, 2026-12-24: "reports should need a
+sign-in"). Both actions answer only (a) a caller presenting the ops code (`WATER_OPS_CODE`, a
+server or a script), or (b) a browser whose session cookie api/water-ops.js accepts for THAT water
+system (`report_access` — a person enrolled for the town, or a CivicScope admin). The rule lives in
+api/water-ops.js only; this file asks it and never decides who a person is. A caller with neither
+gets 401 and no data; a person of another town gets 403. `fetch_month` now presents the ops code (and
+the browser's session cookie) because `month` is no longer open. The GET selftest stays open: it
+reads no plant data.
 """
 
 import struct
 import base64
 import datetime
+import hmac
 import io
 import json
 import os
@@ -443,10 +453,15 @@ REFERENCE_FORMULAS_RESTORABLE = 1988
 class Refuse(Exception):
     """A refusal with a status code. Never a stack trace to the operator."""
 
-    def __init__(self, status, message):
+    def __init__(self, status, message, extra=None):
         super().__init__(message)
         self.status = status
         self.message = message
+        # 2026-12-24: a sign-in refusal carries a flag the page reads (needsSignIn / notEnrolled)
+        self.extra = extra or {}
+
+    def payload(self):
+        return {'error': self.message, **self.extra}
 
 
 # ---------------------------------------------------------------------------------------------
@@ -458,18 +473,90 @@ def _get(url, headers=None, timeout=25):
         return r.read()
 
 
-def fetch_month(wssn, year, month):
+def _session_cookie(cookie):
+    """Only the session cookie travels to the data origin, never the browser's whole jar (Codex,
+    2026-09-11 — the same rule record_generation follows). None when there is none."""
+    if not cookie:
+        return None
+    m = re.search(r'(?:^|;\s*)cs_session=([^;]+)', cookie)
+    return f'cs_session={m.group(1)}' if m else None
+
+
+def _code_ok(body):
+    """The ops code, compared in constant time. Never true when the code is not configured."""
+    code = body.get('code') if isinstance(body, dict) else None
+    return bool(OPS_CODE) and isinstance(code, str) and hmac.compare_digest(code.encode(), OPS_CODE.encode())
+
+
+SIGN_IN_MSG = "Sign in to see this water system's reports"
+NOT_ENROLLED_MSG = "Your sign-in is not enrolled for this water system's reports"
+
+
+def authorize(body, cookie):
+    """⛔ WHO MAY GENERATE OR READ A REPORT (2026-12-24). Returns 'code' or the route's own answer
+    ('enrolled' / 'admin'); raises Refuse otherwise. Runs BEFORE any input is read or any data is
+    fetched, so a refused caller learns nothing.
+
+    The person is never judged here. A browser's session cookie is forwarded to api/water-ops.js
+    `report_access`, which applies the one rule (lib/office-user.js + the supply's WSSN); this file
+    only relays its yes or no. A second copy of "who may see reports" in Python would drift."""
+    if _code_ok(body):
+        return 'code'
+    sess = _session_cookie(cookie)
+    if not sess:
+        raise Refuse(401, SIGN_IN_MSG, {'needsSignIn': True})
+    wssn = str(body.get('wssn') or '').strip()
+    if not wssn:
+        raise Refuse(400, 'wssn required')
+    payload = json.dumps({'action': 'report_access', 'wssn': wssn}).encode()
+    req = urllib.request.Request(f'{DATA_ORIGIN}/api/water-ops', data=payload,
+                                 headers={'Content-Type': 'application/json', 'Cookie': sess})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            j = json.load(r)
+    except urllib.error.HTTPError as e:
+        if e.code == 401:
+            raise Refuse(401, SIGN_IN_MSG, {'needsSignIn': True})
+        if e.code == 403:
+            raise Refuse(403, NOT_ENROLLED_MSG, {'notEnrolled': True})
+        raise Refuse(502, f'could not check your sign-in (HTTP {e.code}) — nothing was read')
+    except Exception as e:
+        raise Refuse(502, f'could not check your sign-in ({type(e).__name__}) — nothing was read')
+    if not (isinstance(j, dict) and j.get('ok') is True):
+        raise Refuse(502, 'could not check your sign-in — nothing was read')
+    return str(j.get('via') or 'enrolled')
+
+
+def fetch_month(wssn, year, month, cookie=None):
     """The month comes through the API's own `month` action, never straight from Postgres.
 
     That action is where a month is assembled — live rows only, superseded corrections excluded,
     feed readings joined onto their reading. Reimplementing that here would be a second definition
     of "what March contains", and the two would eventually disagree about a report filed with a
-    regulator."""
-    body = json.dumps({'action': 'month', 'wssn': wssn, 'year': year, 'month': month}).encode()
-    req = urllib.request.Request(f'{DATA_ORIGIN}/api/water-ops', data=body,
-                                 headers={'Content-Type': 'application/json'})
-    with urllib.request.urlopen(req, timeout=25) as r:
-        data = json.load(r)
+    regulator.
+
+    Since 2026-12-24 `month` needs a credential. This is one server asking another, so it presents
+    the ops code; the browser's session cookie (that one only) rides along too, so a signed-in
+    person's generate still works on a deployment where the code is not set."""
+    req_body = {'action': 'month', 'wssn': wssn, 'year': year, 'month': month}
+    if OPS_CODE:
+        req_body['code'] = OPS_CODE
+    headers = {'Content-Type': 'application/json'}
+    sess = _session_cookie(cookie)
+    if sess:
+        headers['Cookie'] = sess
+    req = urllib.request.Request(f'{DATA_ORIGIN}/api/water-ops', data=json.dumps(req_body).encode(),
+                                 headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=25) as r:
+            data = json.load(r)
+    except urllib.error.HTTPError as e:
+        # A refusal of the month read is a refusal, said as one — never a 500 with a stack trace.
+        if e.code == 401:
+            raise Refuse(401, SIGN_IN_MSG, {'needsSignIn': True})
+        if e.code == 403:
+            raise Refuse(403, NOT_ENROLLED_MSG, {'notEnrolled': True})
+        raise
     if 'supply' not in data:
         raise Refuse(502, f'could not read {year}-{month:02d}: {str(data)[:200]}')
     return data
@@ -1672,7 +1759,7 @@ def generate(body, cookie=None):
     if not (2000 < year < 2100 and 1 <= month <= 12):
         raise Refuse(400, 'year/month out of range')
 
-    data = fetch_month(wssn, year, month)
+    data = fetch_month(wssn, year, month, cookie)
     supply = data['supply']
     if not data.get('readings'):
         raise Refuse(409, f'{MONTHS[month]} {year} has no readings on file — there is nothing to '
@@ -1696,8 +1783,8 @@ def generate(body, cookie=None):
 # ---------------------------------------------------------------------------------------------
 # registering a template — checked LOCALLY, never over HTTP (2026-11-17)
 # ---------------------------------------------------------------------------------------------
-# This route has no privileged action today (generate, extract and selftest are all open), so the
-# validator is NOT an HTTP action: it is a pure function, run on the owner's own machine by
+# This route has no ADMIN action (since 2026-12-24 generate and extract need a sign-in or the ops
+# code, and the selftest is open), so the validator is NOT an HTTP action: it is a pure function, run on the owner's own machine by
 # scripts/upload-mor-template.mjs as `pytools api/build-mor.py validate-template ...` before
 # anything is uploaded. Nothing here reads the network.
 #
@@ -2219,7 +2306,7 @@ class handler(BaseHTTPRequestHandler):
         try:
             self._send(200, selftest())
         except Refuse as e:
-            self._send(e.status, {'error': e.message})
+            self._send(e.status, e.payload())
         except Exception as e:
             self._send(500, {'error': f'{type(e).__name__}: {e}'})
 
@@ -2227,13 +2314,17 @@ class handler(BaseHTTPRequestHandler):
         try:
             n = int(self.headers.get('Content-Length') or 0)
             body = json.loads(self.rfile.read(n) or b'{}') if n else {}
+            if not isinstance(body, dict):
+                raise Refuse(400, 'a JSON object is required')
             action = body.get('action') or 'generate'
             if action == 'selftest':
                 return self._send(200, selftest())
+            if action not in ('extract', 'generate'):
+                raise Refuse(400, f'unknown action: {action}')
+            # ⛔ 2026-12-24: both read plant records or a workbook — a sign-in or the ops code first.
+            authorize(body, self.headers.get('Cookie'))
             if action == 'extract':
                 return self._send(200, extract(body))
-            if action != 'generate':
-                raise Refuse(400, f'unknown action: {action}')
             # The browser's session cookie rides along so the generation is attributed to the
             # signed-in person. None (not '') when no Cookie header came at all — that is how a
             # script's call is told apart from a browser with nobody signed in.
@@ -2246,7 +2337,7 @@ class handler(BaseHTTPRequestHandler):
                 'X-Mor-Stats': json.dumps(stats),
             })
         except Refuse as e:
-            self._send(e.status, {'error': e.message})
+            self._send(e.status, e.payload())
         except Exception as e:
             self._send(500, {'error': f'{type(e).__name__}: {e}'})
 

@@ -51,6 +51,14 @@
 // of four operators while implying every entry was authenticated. A gate that stops nobody but
 // the legitimate user is worse than no gate, because it reads as security.
 // Google sign-in is what actually closes this, for the crew's tablet and the OIC page at once.
+//
+// ⛔ REPORTS NEED A SIGN-IN (owner's decision, 2026-12-24: "Dont mess with the well stuff - reports
+// should need a sign-in"; 1.17.0). The four report reads — `month`, `filings`, `filing_workbook`
+// and `generation_workbook` — are NO LONGER OPEN. Each needs either a signed-in CivicScope person
+// enrolled for THIS water system (or a CivicScope admin), or the ops code a server or script
+// presents. A caller with neither gets 401 and no data; a signed-in person of another town gets 403.
+// The crew tablet's actions — `profile`, `preview`, `check_pin`, `submit_reading`, `submit_bacti`,
+// `submit_dist` — are untouched and stay exactly as open as they were.
 
 export const config = { maxDuration: 30 };
 
@@ -65,7 +73,17 @@ const OPS_CODE = process.env.WATER_OPS_CODE || '';
 // `ryc-invoice-scans`.
 const MOR_BUCKET = 'water-mor-filings';
 
-export const VER = '1.16.1-waterops';
+export const VER = '1.17.0-waterops';
+/* 1.17.0 (2026-12-24, owner's decision "reports should need a sign-in"): `month`, `filings`,
+   `filing_workbook` and `generation_workbook` leave the open read set. They answer only a signed-in
+   person enrolled for the supply (`app_users.water_wssn` is this WSSN, or `role = 'admin'` for
+   CivicScope — the same town test api/water-town.js applies, without its town-admin mark, which is
+   about changing settings, not reading), found through lib/office-user.js as api/water-town.js does;
+   or the ops code. Signed out → 401 `{error, needsSignIn:true}`; signed in for another town → 403
+   `{error, notEnrolled:true}`; neither carries data. New action `report_access` asks the same
+   question and returns nothing else — api/build-mor.py uses it to gate `generate` and `extract`
+   for a browser. `record_filing`'s server-to-server `extract` call now sends the ops code and the
+   caller's session cookie. The six crew-tablet actions run the same code as 1.16.1. */
 /* 1.16.1 (2026-12-17, the full Well Testing review of that date, fixes batch 1): a new bacti sample
    whose lab is null or blank gets the supply's lab, as an omitted one always did (WF-12; a
    correction's explicit clear still clears). submit_dist / submit_bacti refuse 422 an operator_id
@@ -111,6 +129,14 @@ const isIsoDate = (v) => {
   return d.getUTCFullYear() === Number(x[1]) && d.getUTCMonth() === Number(x[2]) - 1 && d.getUTCDate() === Number(x[3]);
 };
 const isUuid = (v) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(v == null ? '' : v));
+/* The operations code, compared in constant time. Not a string, or empty, never matches. */
+function sameCode(given, expected) {
+  if (typeof given !== 'string' || typeof expected !== 'string' || !given || !expected) return false;
+  const a = Buffer.from(given, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
 /* A report period: integer year and month. `Number()` alone let 2026.5 or 1e21 through into a
    query string as a value PostgREST then failed on with a 500. */
 const periodOf = (body) => {
@@ -238,6 +264,9 @@ export { derive, normalOf, outOfFamily, DOSE_OUT_OF_FAMILY };
    arithmetic: two copies of "is this browser signed in" drift, and the one that drifts is the one
    nobody is watching. */
 import { sessionOf } from '../lib/session.js';
+/* Who may READ reports (2026-12-24): the same "which enrolled office person is behind this request"
+   api/water-town.js uses. It reads a malformed cookie as signed out instead of throwing. */
+import { officeUserOf } from '../lib/office-user.js';
 // PIN hashing and checking — the one copy (2026-11-17, part B)
 import { hashPin, verifyPin, isPinFormat } from '../lib/pin.js';
 
@@ -638,6 +667,18 @@ async function monthClosedState(supplyId, y, m) {
   } catch { return 'unknown'; }
 }
 const monthClosed = async (supplyId, y, m) => (await monthClosedState(supplyId, y, m)) !== 'open';
+
+/* ⛔ WHO MAY READ A TOWN'S REPORTS (2026-12-24). `user` is the active enrolment lib/office-user.js
+   returned, or null. A CivicScope admin reads every town; anybody else must be enrolled for THIS
+   water system. The town test is api/water-town.js `authorityOf()`'s (a string `water_wssn` equal to
+   the town asked about), without the `town_admin` mark: that mark decides who may CHANGE a town's
+   settings, and the office staff who read the month (the operator in charge and her assistant)
+   are not all town admins. Exported for scripts/verify-water-report-signin.mjs. */
+export function reportScopedTo(user, wssn) {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  return typeof user.water_wssn === 'string' && user.water_wssn !== '' && user.water_wssn === wssn;
+}
 
 /* ── PIN AT THE WELL, AS A PER-SUPPLY SETTING (2026-11-17, part B) ─────────────────────────────
    `water_supplies.require_pin` is OFF by default and OFF for the live supply. Off means EXACTLY the
@@ -1151,15 +1192,17 @@ export default async function handler(req, res) {
 
   const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
   const action = body.action;
-  /* `filings` and `filing_workbook` join the ungated reads deliberately. An MOR is a public record
-     that a public water supply files with the State of Michigan, and every number in it is already
-     served by `month` on this same open path — the workbook adds the OIC's name, which is printed
-     on the form and already in `water_supplies`. Gating the report behind a code while serving its
-     contents without one would be a lock on the door of a room with no wall. Recording a filing is
-     a different matter and stays gated: it asserts something was submitted to a regulator. */
-  /* `generation_workbook` (2026-09-11) is the same public record one step earlier: the workbook
-     the product built from numbers `month` already serves. */
-  const READ_ONLY = new Set(['profile', 'month', 'preview', 'filings', 'filing_workbook', 'generation_workbook']);
+  /* ⛔ SUPERSEDED 2026-12-24 — the owner: "reports should need a sign-in". Until then `filings`,
+     `filing_workbook` and `generation_workbook` sat here beside `month` on the reasoning that an MOR
+     is a public record and every number in it was already served by `month` on the same open path.
+     All four now sit in REPORT_READS below, together, so the door and the wall close at once.
+     What stays open is what the crew tablet reads: `profile` (the plant, its wells and operators)
+     and `preview` (the live arithmetic for one reading). */
+  const READ_ONLY = new Set(['profile', 'preview']);
+  /* REPORT READS (2026-12-24): a signed-in person enrolled for this water system, a CivicScope admin,
+     or the ops code. `report_access` answers only whether the caller passes that test; the Python
+     generator asks it before it builds or reads a workbook for a browser. */
+  const REPORT_READS = new Set(['month', 'filings', 'filing_workbook', 'generation_workbook', 'report_access']);
   /* ⛔ THE CREW NEVER LOG IN (Keith, 2026-08-19: "this is the wellhouse app - it need to be super
      simple - pick a well - no login").
      Entering a reading is the crew's whole job, done one-handed in a concrete well house, and an
@@ -1188,7 +1231,11 @@ export default async function handler(req, res) {
      There is now. The rules below draw the line where the JOB draws it, not where the technology
      does:
 
-       READS            open. An MOR is a public record and its contents are already served here.
+       READS            the tablet's reads (`profile`, `preview`) open. REPORT reads (`month`,
+                        `filings`, `filing_workbook`, `generation_workbook`) need a sign-in
+                        enrolled for THIS supply, an admin sign-in, or the ops code — since
+                        2026-12-24 (the owner: "reports should need a sign-in"). Until then they were
+                        open, as a public record.
        CREW WRITES      open, and must stay open. Keith, 2026-08-19: *"this is the wellhouse app -
                         it need to be super simple - pick a well - no login"*, and 2026-08-25 of
                         Mark Major and Jeff Derrikson: *"they wont have email logins."* Entering a
@@ -1227,8 +1274,26 @@ export default async function handler(req, res) {
   }
   if (action === 'submit_reading' && body.operator_id && !isUuid(body.operator_id)) return bad(res, 404, 'unknown operator');
 
-  const codeOk = Boolean(OPS_CODE) && body.code === OPS_CODE;
+  const codeOk = sameCode(body.code, OPS_CODE);
   const isCorrection = Boolean(body.correction_reason);
+
+  /* ⛔ REPORTS NEED A SIGN-IN (2026-12-24). Decided here, before any read of the supply, so a refused
+     caller learns nothing — not even whether the town exists. Only the five report actions reach this
+     block; the crew tablet's actions never do. */
+  let reportVia = null;
+  if (REPORT_READS.has(action)) {
+    if (codeOk) reportVia = 'code';
+    else {
+      const viewer = await officeUserOf(req, sb);
+      if (!viewer) {
+        return res.status(401).json({ error: 'Sign in to see this water system\'s reports', needsSignIn: true });
+      }
+      if (!reportScopedTo(viewer, wssn)) {
+        return res.status(403).json({ error: 'Your sign-in is not enrolled for this water system\'s reports', notEnrolled: true });
+      }
+      reportVia = viewer.role === 'admin' ? 'admin' : 'enrolled';
+    }
+  }
 
   /* ⛔ A MONTH THAT HAS BEEN FILED IS CLOSED, WHETHER OR NOT THE DAY ALREADY EXISTS.
      The office boundary was decided entirely by the presence of `correction_reason`, and a
@@ -1285,7 +1350,7 @@ export default async function handler(req, res) {
   const needsOffice = OFFICE_WRITES.has(action)
     || (OPERATOR_WRITES.has(action) && (isCorrection || intoFiledMonth || filedStateUnknown));
   const needsAdmin = !READ_ONLY.has(action) && !OPERATOR_WRITES.has(action) && !OFFICE_WRITES.has(action)
-    && !OPEN_CHECKS.has(action);
+    && !OPEN_CHECKS.has(action) && !REPORT_READS.has(action);
 
   /* Resolved once, and only when a decision actually depends on it — a crew tablet submitting a
      round must not pay for a Supabase read that can only ever return null for it. */
@@ -1325,6 +1390,14 @@ export default async function handler(req, res) {
   try {
 
     switch (action) {
+      /* ---- may this caller read this town's reports? (2026-12-24) ----------------------------
+         The gate above has already answered; reaching here means yes. Nothing about the supply is
+         read or returned. api/build-mor.py forwards a browser's session cookie here before it
+         builds or reads a workbook, so the one rule for "who may see reports" stays in this file. */
+      case 'report_access': {
+        return res.status(200).json({ ok: true, ver: VER, via: reportVia });
+      }
+
       // ---- who am I talking to, and what does this plant look like ---------------------------
       case 'profile': {
         const p = await loadProfile(wssn);
@@ -2290,9 +2363,16 @@ export default async function handler(req, res) {
           } else {
             let j;
             try {
+              /* Since 2026-12-24 `extract` needs a credential like every report read. This is one
+                 server asking another, so it presents the ops code; the caller's session cookie (only
+                 that one) rides along as well, so the read still passes when the code is not set. */
+              const extractHeaders = { 'Content-Type': 'application/json' };
+              const sessionCookie = (String((req.headers && req.headers.cookie) || '').match(/(?:^|;\s*)(cs_session=[^;]+)/) || [])[1];
+              if (sessionCookie) extractHeaders.Cookie = sessionCookie;
               const r = await fetch(`${MOR_ORIGIN}/api/build-mor`, {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action: 'extract', workbook_b64: bytes.toString('base64'), year: y, month: m }),
+                method: 'POST', headers: extractHeaders,
+                body: JSON.stringify({ action: 'extract', wssn: p.supply.wssn, code: OPS_CODE || undefined,
+                                       workbook_b64: bytes.toString('base64'), year: y, month: m }),
                 signal: AbortSignal.timeout(25000),
               });
               j = await r.json().catch(() => ({}));
