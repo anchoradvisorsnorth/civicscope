@@ -10,7 +10,7 @@
 const CODE = () => process.env.FOOTBALL_POOL_CODE;
 // Bump on every change to this file — GET ?ver=1 returns it, so the LIVE function build is verifiable
 // (the Vercel webhook has served stale function builds before; see CLAUDE.md deploy gotcha 2026-07-16).
-const VER = '3.27.0-super-bowl';  // the season ends with the Super Bowl (week 23): lock reminder silent after week 23, and holds week 23 until Super Bowl week (2026-12-16)
+const VER = '3.28.0-reminder-from-deadline';  // picks reminder timed from each week's own deadline (a Thursday or Friday deadline was never reminded): due 1h30m to 3h30m before it so two hourly calls can see it, sent once (attempt marker claimed by compare-and-swap before the send, receipt after), zero reach and pre-send errors retried hourly to the deadline; both reminders count sent and failed per channel and alert the owner (2026-12-24, review round 2)
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -74,6 +74,37 @@ export default async function handler(req, res) {
     if (!r.ok) throw new Error('db write failed: ' + (await r.text()).slice(0, 150));
     const rows = await r.json();
     return rows.length ? rows[0] : null;          // null = someone else wrote first
+  };
+  /* A BOOKKEEPING STAMP ON A LIVE WEEK (2026-12-24). The picks reminder writes its receipt onto a
+     week that players are saving picks into at that very hour, so a whole-row putRow() could put
+     back a copy from before a player's save and erase it. This re-reads, applies the change to the
+     fresh copy and writes with the compare-and-swap above, retrying when a save lands between. */
+  const stampWeek = async (slug, mutate) => {
+    for (let i = 0; i < 5; i++) {
+      const row = await getRow(slug);
+      if (!row || !row.data) throw new Error(`week ${slug} not found for the receipt write`);
+      mutate(row.data);
+      if (await putRowCAS(slug, row.data, row.updated_at)) return true;
+    }
+    throw new Error(`week ${slug} kept changing during the receipt write (5 tries)`);
+  };
+  /* THE ATTEMPT MARKER, CLAIMED BEFORE ANY SEND (2026-12-24). Re-reads the week; if a reminder was
+     already sent or attempted for this deadline (reminderState, below) it answers 'taken'; if the
+     deadline moved since the caller read it, 'stale'; otherwise it writes `reminderAttempt` with the
+     compare-and-swap write. Two calls in the same minute both reach here: the second one's swap
+     fails, its re-read shows the first one's marker, and it answers 'taken' and sends nothing. A
+     swap lost to a player's save is simply retried. Throws when the row cannot be written — the
+     caller then sends nothing. */
+  const claimReminder = async (slug, attempt) => {
+    for (let i = 0; i < 5; i++) {
+      const row = await getRow(slug);
+      if (!row || !row.data) throw new Error(`week ${slug} not found for the attempt marker`);
+      if (row.data.deadline !== attempt.deadline) return 'stale';
+      if (reminderState(row.data).blocked) return 'taken';
+      row.data.reminderAttempt = attempt;
+      if (await putRowCAS(slug, row.data, row.updated_at)) return 'claimed';
+    }
+    throw new Error(`week ${slug} kept changing during the attempt marker write (5 tries)`);
   };
   const cleanSlug = (s) => String(s || '').replace(/[^a-z0-9-]/gi, '').slice(0, 30);
   /* SMS — A2P 10DLC campaign approved 2026-08-05 (CM4c09562b..., use case SOLE_PROPRIETOR).
@@ -184,7 +215,9 @@ export default async function handler(req, res) {
 
      Two fixed weekly moments, not "whenever the first game happens to kick off":
        BUILD  — Thursday 09:30 ET   (commissioner nudged 3h before, at 06:30, if not locked)
-       PICKS  — Saturday 10:00 ET   (players nudged 3h before, at 07:00, if not locked in)
+       PICKS  — Saturday 10:00 ET   (players nudged 3h before, at 07:00, if not locked in;
+                                     since 3.28.0 the nudge is ~3h before the week's REAL deadline,
+                                     which is earlier when a game kicks off first — remindersDue)
 
      ⚠ ONE HARD SAFETY, AND IT IS NOT NEGOTIABLE: the deadline can never fall AFTER the first
      kickoff. A fixed Saturday 10:00 works for a Sat/Sun slate; the moment a slate carries a
@@ -644,6 +677,272 @@ export default async function handler(req, res) {
     return etToUtc(mon.getUTCFullYear(), mon.getUTCMonth() + 1, mon.getUTCDate(), 7, 30);
   };
   const releaseDue = (wk) => { const at = releaseAt(wk); return at === null || at <= Date.now(); };
+
+  /* ===================== THE TWO REMINDERS: TIMING, RECEIPTS, ZERO-REACH (2026-12-24, 3.28.0) =====
+     ⛔ A FRIDAY DEADLINE WAS NEVER REMINDED. picks_reminder ran only inside a fixed Saturday 07:00 ET
+     window and then kept only weeks whose deadline was still ahead. The deadline is the earlier of
+     Saturday 10:00 ET and the first kickoff (deadlineFor), so a week with a Thursday or Friday game
+     had already closed by Saturday morning and nobody was told: Week 16 (Friday 8 PM) was texted by
+     hand, and Week 17 closes Friday Dec 25, 1:00 PM ET.
+     THE WINDOW. The VM calls this every hour. A locked, unfinalized week is due when its deadline is
+     1h30m (inclusive) to 3h30m (exclusive) away and nothing has been sent or attempted for that
+     deadline. The window is two hours wide ON PURPOSE: two hourly calls see it, so one skipped,
+     failed or late call still leaves a second chance. The first call sends; the second finds the
+     marker and does nothing. For the usual Saturday 10:00 deadline the first call is still 07:00.
+     The window is measured from the deadline INSTANT — no weekday, clock hour or time zone — so the
+     clock changes cannot move it; `now` is floored to the minute so a call a few seconds late cannot
+     slip past an edge.
+     THE MARKERS, all on the week row and all tied to the deadline they were written for (a marker
+     for an earlier deadline does not block a moved deadline):
+       reminderAttempt  — written by compare-and-swap BEFORE any send (claimReminder). Two calls in
+                          the same minute: one wins the swap and sends, the other loses and sends
+                          nothing. A later call sees it and does not send again, even if the receipt
+                          below could not be written.
+       reminderSentAt + reminderReceipt — written AFTER the sends, only when someone was reached
+                          (or nobody was eligible: nothing to retry). Per-channel counts, no PIN.
+       reminderLastFailed — a run that reached nobody, or a week-level error before any send. It
+                          RELEASES reminderAttempt, and keeps the week due on every hourly call until
+                          its deadline (also below the 1h30m floor), so an outage is retried.
+       reminderForced   — `force:true` sends: no window, no markers checked or written except this.
+     ⚠ The one case that is NOT retried: the sends ran and the receipt write then failed. The attempt
+     marker stays (it must — some messages may have gone out), the owner is alerted and the run
+     answers 502; a resend after that is a person's decision (force:true).
+     The 2026-08-09 and 2026-09-14 incidents were both a flag latched before a send that reached
+     nobody; the attempt marker here is not that flag — a zero-reach result releases it.
+     Pure (rows and `nowMs` in, weeks out) so the pool-integrity gate lifts and runs it. */
+  const reminderState = (d) => {
+    const forThis = (rec) => !!rec && rec.deadline === d.deadline;
+    const sent = !!d.reminderSentAt && forThis(d.reminderReceipt);
+    const attempted = forThis(d.reminderAttempt);
+    return { sent, attempted, failed: forThis(d.reminderLastFailed), blocked: sent || attempted };
+  };
+  const remindersDue = (rows, nowMs, force) => {
+    const FROM = 90 * 60000, TO = 210 * 60000;       // 1h30m inclusive .. 3h30m exclusive before the deadline
+    const now = Math.floor(nowMs / 60000) * 60000;
+    const live = (rows || [])
+      .filter(r => /^\d{4}-(w\d+|pre\d+|post\d+)$/.test(r.slug))
+      .filter(r => r.data && r.data.slateLocked && !r.data.finalized && r.data.deadline)
+      .filter(r => Date.parse(r.data.deadline) > now)
+      .sort((a, b) => Date.parse(a.data.deadline) - Date.parse(b.data.deadline));
+    if (force) return { live, due: live.slice(0, 1), already: [] };
+    const due = [], already = [];
+    for (const r of live) {
+      const left = Date.parse(r.data.deadline) - now, st = reminderState(r.data);
+      if (!((left >= FROM && left < TO) || (st.failed && left < TO))) continue;
+      (st.blocked ? already : due).push(r);
+    }
+    return { live, due, already };
+  };
+  /* The receipt's verdict, shared by both reminders. Same rule as the winner notice (3.18.0):
+     nobody eligible on either channel is "nothing to retry", not a failure; eligible people and no
+     message out is the failure that must never be silent. */
+  const reachOutcome = (sms, email) => {
+    const eligible = sms.attempted + email.attempted, reached = sms.sent + email.sent;
+    if (!eligible) return 'nobody-eligible';
+    if (!reached) return 'reached-nobody';
+    return sms.failed + email.failed ? 'partial' : 'sent';
+  };
+  /* WHO IS CHASED: players only (an observer cannot file a card), only those without a locked card.
+     ⚠ Still true and still out of scope: a player the commissioner UNTICKED from the week is chased. */
+  const pickOutstanding = (wk, roster) => playersOf(roster).filter(p => !(wk.picks || {})[p.id]?.locked);
+  /* WHAT THEY ARE TOLD — unchanged from 3.27.0, moved here so the gate can run it on stubs. Each
+     with their own PIN; the deadline in the text is read from the week, never a fixed day.
+     `send.sms(to, body)` and `send.email(resendPayload)` return true/false; a throw is a failure. */
+  const remindWeek = async (slug, wk, roster, send) => {
+    const sms = { attempted: 0, sent: 0, failed: 0 }, email = { attempted: 0, sent: 0, failed: 0 };
+    const outstanding = pickOutstanding(wk, roster);
+    if (!outstanding.length) return { outstanding: [], sms, email };
+    const when = new Date(wk.deadline).toLocaleString('en-US',
+      { timeZone: 'America/New_York', weekday: 'short', hour: 'numeric', minute: '2-digit' });
+    const tag = (wk.isTest || isSandbox(slug)) ? '[TEST — no action needed] ' : '';
+    for (const p of outstanding) {
+      const started = (wk.picks || {})[p.id];
+      const line = started
+        ? `your picks are SAVED but not locked in — lock them before ${when} ET or they don't count`
+        : `you haven't made your picks yet — they're due ${when} ET`;
+      if (p.canText) {
+        sms.attempted++;
+        let went = false;
+        try {
+          went = await send.sms(p.phone, `${tag}The Pool: ${p.name.split(' ')[0]}, ${line}. `
+            + `Your PIN: ${p.pin}. app.civicscope.io/pool/football/picks\nReply STOP to opt out.`);
+        } catch (e) { went = false; }
+        if (went) sms.sent++; else sms.failed++;
+      }
+      if (p.email && p.wantsEmail) {
+        email.attempted++;
+        let went = false;
+        try {
+          went = await send.email({
+            from: 'The Football Pool <pool@civicscope.io>', reply_to: 'keith@anchoradvisorsnorth.com',
+            to: [p.email], subject: `${tag}⏰ ${wk.label || slug} — picks due ${when} ET`,
+            html: `<div style="font-family:-apple-system,Segoe UI,Arial,sans-serif;font-size:15px;color:#101828">
+                  <p>${p.name.split(' ')[0]}, ${line}.</p>
+                  <p>Your PIN: <b>${p.pin}</b></p>
+                  <p><a href="https://app.civicscope.io/pool/football/picks" style="background:#c8a24b;color:#1a1300;font-weight:800;padding:11px 20px;border-radius:9px;text-decoration:none">Make your picks</a></p>
+                  <p style="color:#667085;font-size:12px">Locking is final — save without locking if you want to keep editing until the deadline.</p></div>`,
+          });
+        } catch (e) { went = false; }
+        if (went) email.sent++; else email.failed++;
+      }
+    }
+    return { outstanding: outstanding.map(p => p.name), sms, email };
+  };
+  /* Writes the receipt onto a week (the caller's copy, then the fresh row via stampWeek). Never
+     carries a PIN, a phone number or an address: counts, the number chased and the verdict only.
+     A zero-reach result RELEASES the attempt marker so the next hourly call retries. */
+  const recordReminder = (wk, rc, force, nowIso) => {
+    const outcome = reachOutcome(rc.sms, rc.email);
+    const receipt = { at: nowIso, deadline: wk.deadline, outstanding: rc.outstanding.length,
+      sms: { ...rc.sms }, email: { ...rc.email }, outcome };
+    const latched = !force && outcome !== 'reached-nobody';
+    if (force) wk.reminderForced = [...(wk.reminderForced || []), receipt].slice(-10);
+    else if (latched) { wk.reminderSentAt = nowIso; wk.reminderReceipt = receipt; }
+    else { wk.reminderLastFailed = receipt; wk.reminderAttempt = null; }
+    return { outcome, latched, reachedNobody: outcome === 'reached-nobody', receipt };
+  };
+  /* THE WHOLE PICKS REMINDER RUN, with its effects passed in (`io`: loadRoster, claim, sms, email,
+     stamp, alert) so the gate can drive it end to end on stubs. Returns { status, body }.
+     Per week: roster → who is outstanding → claim the attempt (compare-and-swap; skipped for force)
+     → send → receipt. HTTP 502 when any week reached nobody, failed, or could not record its
+     receipt; 200 otherwise ("nothing due", "already reminded", "another run has it", sent).
+     OWNER EMAILS: at most ONE per week per call — every problem found for that week in this call
+     goes into the same alert. */
+  const runPicksReminder = async (rows, now, force, io) => {
+    const { live, due, already } = remindersDue(rows, now.getTime(), force);
+    const hoursLeft = (d) => Math.round((Date.parse(d) - now.getTime()) / 36e5 * 10) / 10;
+    if (!due.length) {
+      if (already.length) {
+        return { status: 200, body: { nudged: false, reason: 'already reminded (or a reminder was attempted) for this deadline — nothing to do',
+          alreadySent: already.map(r => ({ slug: r.slug, deadline: r.data.deadline,
+            reminderSentAt: r.data.reminderSentAt || null, attemptedAt: (r.data.reminderAttempt || {}).at || null })) } };
+      }
+      return { status: 200, body: { nudged: false,
+        reason: force ? 'no locked week with a live deadline' : 'nothing due: no locked week closes 1h30m to 3h30m from now',
+        upcoming: live.map(r => ({ slug: r.slug, deadline: r.data.deadline, hoursLeft: hoursLeft(r.data.deadline) })) } };
+    }
+    const nowIso = now.toISOString();
+    const weeks = [], errors = [];
+    const tot = { sms: { attempted: 0, sent: 0, failed: 0 }, email: { attempted: 0, sent: 0, failed: 0 } };
+    for (const row of due) {
+      const label = row.data.label || row.slug, deadline = row.data.deadline;
+      const problems = [];
+      let phase = 'roster', claimed = false;
+      try {
+        const roster = await io.loadRoster(row.slug);
+        if (!pickOutstanding(row.data, roster).length) {
+          weeks.push({ slug: row.slug, deadline, nudged: false, reason: 'everyone is already locked in' });
+          continue;
+        }
+        if (!force) {
+          phase = 'claim';
+          const got = await io.claim(row.slug, { deadline, at: nowIso });
+          if (got !== 'claimed') {
+            weeks.push({ slug: row.slug, deadline, nudged: false, reason: 'another run has already attempted this reminder', claim: got });
+            continue;
+          }
+          claimed = true;
+        }
+        phase = 'sending';
+        const rc = await remindWeek(row.slug, row.data, roster, io);
+        phase = 'receipt';
+        for (const ch of ['sms', 'email']) for (const k of ['attempted', 'sent', 'failed']) tot[ch][k] += rc[ch][k];
+        const verdict = recordReminder(row.data, rc, force, nowIso);
+        let stamped = true, stampError;
+        try { await io.stamp(row.slug, (d) => recordReminder(d, rc, force, nowIso)); }
+        catch (e) { stamped = false; stampError = e.message; }
+        if (verdict.reachedNobody) {
+          problems.push(`The reminder reached nobody (${rc.outstanding.length} players not locked in). `
+            + `Receipt: ${JSON.stringify(verdict.receipt)}. `
+            + (force ? 'This was a forced send.' : 'It is not marked as sent, so every hourly run retries it until the deadline.'));
+        }
+        if (!stamped) {
+          problems.push(`The sends ran but the receipt could not be written (${stampError}). Counts: ${JSON.stringify({ sms: rc.sms, email: rc.email })}. `
+            + (force ? '' : 'The attempt marker stays, so no hourly run will send this week again; resend only by hand.'));
+        }
+        weeks.push({ slug: row.slug, deadline, nudged: true, outstanding: rc.outstanding,
+          sms: rc.sms, email: rc.email, texted: rc.sms.sent, emailed: rc.email.sent,
+          outcome: verdict.outcome, latched: verdict.latched && stamped, forced: !!force, stamped, ...(stampError ? { stampError } : {}) });
+      } catch (e) {
+        errors.push({ slug: row.slug, phase, error: e.message });
+        problems.push(`The run failed before ${phase === 'sending' ? 'finishing the sends' : 'any send'} (step: ${phase}): ${e.message}.`);
+        /* Before any send, the week is left retryable: record the failure and release our own
+           attempt marker. If the failure came during the sends, the marker stays (messages may
+           have gone out). Best-effort: the row may be the thing that cannot be written. */
+        if (phase !== 'sending' && !force) {
+          try {
+            await io.stamp(row.slug, (d) => {
+              d.reminderLastFailed = { at: nowIso, deadline, outcome: 'error', phase, error: String(e.message).slice(0, 200) };
+              if (claimed && d.reminderAttempt && d.reminderAttempt.deadline === deadline) d.reminderAttempt = null;
+            });
+          } catch (e2) { problems.push('The failure could not be recorded on the week either, so only the 1h30m to 3h30m window will retry it.'); }
+        }
+      }
+      if (problems.length) {
+        await io.alert(`⚠ Pool: the ${label} picks reminder needs a look`,
+          `${label} (picks due ${deadline}).\n` + problems.map(p => '- ' + p).join('\n')
+          + `\nTo send it now: POST picks_reminder with force:true (cron secret).`);
+      }
+    }
+    const reachedNobody = weeks.some(w => w.outcome === 'reached-nobody');
+    const unrecorded = weeks.some(w => w.nudged && w.stamped === false);
+    const first = weeks.find(w => w.nudged) || weeks[0] || {};
+    return { status: reachedNobody || unrecorded || errors.length ? 502 : 200, body: {
+      nudged: weeks.some(w => w.nudged), slug: first.slug, deadline: first.deadline, outstanding: first.outstanding || [],
+      texted: tot.sms.sent, emailed: tot.email.sent, sms: tot.sms, email: tot.email,
+      reachedNobody, weeks, ...(errors.length ? { errors } : {}) } };
+  };
+  /* The Thursday nudge to the commissioner, with the same per-channel receipt (CS-29). The message
+     and the email are unchanged from 3.27.0. */
+  const nudgeCommissioners = async (commish, msg, send) => {
+    const sms = { attempted: 0, sent: 0, failed: 0 }, email = { attempted: 0, sent: 0, failed: 0 };
+    for (const c of commish) {
+      if (c.canText) {
+        sms.attempted++;
+        let went = false;
+        try { went = await send.sms(c.phone, msg + '\nReply STOP to opt out.'); } catch (e) { went = false; }
+        if (went) sms.sent++; else sms.failed++;
+      }
+      if (c.email && c.wantsEmail) {
+        email.attempted++;
+        let went = false;
+        try {
+          went = await send.email({
+            from: 'The Football Pool <pool@civicscope.io>', reply_to: 'keith@anchoradvisorsnorth.com',
+            to: [c.email], subject: '🏈 Lock the slate — the group is waiting',
+            html: `<div style="font-family:-apple-system,Segoe UI,Arial,sans-serif;font-size:15px;color:#101828">
+                  <p>${msg.replace('The Pool: ', '')}</p>
+                  <p><a href="https://app.civicscope.io/pool/commish" style="background:#c8a24b;color:#1a1300;font-weight:800;padding:11px 20px;border-radius:9px;text-decoration:none">Open the commissioner page</a></p>
+                  <p style="color:#667085;font-size:12px">Locking freezes the spreads and texts everyone their PIN.</p></div>`,
+          });
+        } catch (e) { went = false; }
+        if (went) email.sent++; else email.failed++;
+      }
+    }
+    return { sms, email, outcome: reachOutcome(sms, email) };
+  };
+  // One Resend send, true/false, never throws — the reminders' email channel.
+  const sendPoolEmail = async (payload) => {
+    try {
+      const r = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + process.env.RESEND_API_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return r.ok;
+    } catch (e) { return false; }
+  };
+  /* The zero-reach alarm for the two reminders: straight to the owner, best-effort, like
+     alertKeithNoticeFailed() for the winner notice. It must not be able to break what it reports. */
+  const alertOwner = async (subject, text) => {
+    try {
+      await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + process.env.RESEND_API_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from: 'The Football Pool <pool@civicscope.io>', to: ['keith@anchoradvisorsnorth.com'], subject, text }),
+      });
+    } catch (e) { /* the alarm is best-effort */ }
+  };
 
   /* THE FINALIZE SEQUENCE, IN ONE PLACE. `finalize_week` (commissioner, scores in the body) and
      `auto_finalize` (cron, scores fetched here) must produce identical outcomes — this file has
@@ -1160,100 +1459,43 @@ export default async function handler(req, res) {
         // Goes to the COMMISSIONER — the person who can actually act on it.
         const roster = await loadRoster('');
         const commish = roster.filter(p => p.role === 'commissioner' || p.globalRole === 'commissioner');
-        let texted = 0, emailed = 0;
-        for (const c of commish) {
-          if (c.canText && await sendSms(c.phone, msg + '\nReply STOP to opt out.')) texted++;
-          if (c.email && c.wantsEmail) {
-            const r = await fetch('https://api.resend.com/emails', {
-              method: 'POST',
-              headers: { Authorization: 'Bearer ' + process.env.RESEND_API_KEY, 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                from: 'The Football Pool <pool@civicscope.io>', reply_to: 'keith@anchoradvisorsnorth.com',
-                to: [c.email], subject: '🏈 Lock the slate — the group is waiting',
-                html: `<div style="font-family:-apple-system,Segoe UI,Arial,sans-serif;font-size:15px;color:#101828">
-                  <p>${msg.replace('The Pool: ', '')}</p>
-                  <p><a href="https://app.civicscope.io/pool/commish" style="background:#c8a24b;color:#1a1300;font-weight:800;padding:11px 20px;border-radius:9px;text-decoration:none">Open the commissioner page</a></p>
-                  <p style="color:#667085;font-size:12px">Locking freezes the spreads and texts everyone their PIN.</p></div>`,
-              }),
-            });
-            if (r.ok) emailed++;
-          }
+        /* CS-29 (2026-12-24): a failed text or email is counted, not dropped, and a nudge that had
+           someone to reach and reached nobody alerts the owner and answers 502. */
+        const told = await nudgeCommissioners(commish, msg, { sms: sendSms, email: sendPoolEmail });
+        const reachedNobody = told.outcome === 'reached-nobody';
+        if (reachedNobody) {
+          await alertOwner('⚠ Pool: the Thursday lock reminder reached nobody',
+            `The commissioner's lock reminder went to no one.\nMessage: ${msg}\n`
+            + `Receipt: ${JSON.stringify({ commissioners: commish.length, sms: told.sms, email: told.email })}\n`
+            + `To send it again: POST lock_reminder with force:true (cron secret).`);
         }
-        return res.status(200).json({ nudged: true, msg, commissioners: commish.length, texted, emailed });
+        return res.status(reachedNobody ? 502 : 200).json({ nudged: true, msg, commissioners: commish.length,
+          texted: told.sms.sent, emailed: told.email.sent, sms: told.sms, email: told.email, outcome: told.outcome, reachedNobody });
       }
 
       /* ---- PICKS REMINDER (Keith 2026-08-09: "remind players to make picks 3 hours before the
          Saturday deadline if they have not already") ----
-         Cron-triggered Saturday 07:00 ET. Chases ONLY the people who have not locked in, by name,
-         and is silent when there is nobody to chase — the same discipline as the lock nudge: a
-         message that arrives every week regardless teaches the group to ignore the one that
-         matters. A player who has saved a draft but not locked IS chased, because an unlocked
-         draft is not a submitted card in the new flow. */
+         Chases ONLY the people who have not locked in, by name, and is silent when there is nobody
+         to chase — the same discipline as the lock nudge: a message that arrives every week
+         regardless teaches the group to ignore the one that matters. A player who has saved a draft
+         but not locked IS chased, because an unlocked draft is not a submitted card in the new flow.
+         ⏰ 2026-12-24 (3.28.0): no longer a fixed Saturday 07:00 ET window. The VM calls this every
+         hour; runPicksReminder() acts on each week whose OWN deadline is 1h30m to 3h30m away (see
+         remindersDue), once per week (attempt marker before, receipt after). Most calls answer "nothing due". */
       if (action === 'picks_reminder') {
         if (req.headers['x-cron-secret'] !== process.env.CRON_SECRET) {
           return res.status(401).json({ error: 'unauthorized' });
         }
-        // Picks are due Saturday 10:00 ET → nudge at 07:00 ET, three hours out.
-        if (!req.body.force && !etWindow('Sat', 7)) {
-          return res.status(200).json({ nudged: false, reason: 'outside the Sat 07:00 ET window' });
-        }
         const season = poolSeason();
         const pr = await sb(`football_pools?slug=like.${season}-*&select=slug,data&order=slug.desc`);
-        const prRows = pr.ok ? await pr.json() : [];
-        const candidates = prRows
-          .filter(r => /^\d{4}-(w\d+|pre\d+|post\d+)$/.test(r.slug))
-          .filter(r => r.data?.slateLocked && !r.data?.finalized && r.data?.deadline)
-          .filter(r => Date.parse(r.data.deadline) > Date.now());
-        if (!candidates.length) {
-          return res.status(200).json({ nudged: false, reason: 'no locked week with a live deadline' });
+        const prRows = pr.ok ? await pr.json() : null;
+        // An unreadable week list is an outage, not "nothing due" (same rule as auto_finalize).
+        if (!pr.ok || !Array.isArray(prRows)) {
+          return res.status(502).json({ error: `week list unreadable: supabase ${pr.status}` });
         }
-        // The one closing soonest is the one being played.
-        candidates.sort((a, b) => Date.parse(a.data.deadline) - Date.parse(b.data.deadline));
-        const wkRow = candidates[0], wk = wkRow.data;
-        const roster = await loadRoster(wkRow.slug);
-        /* Players only — nudging an observer to "make your picks" would be telling him to do the
-           one thing save_picks refuses him, and it would hand him a PIN prompt for a card he
-           cannot file. ⚠ Note for a later session: this still nudges a player the commissioner
-           UNTICKED from the week, who is not in participantsOf() and whom allLocked() does not
-           wait for. Pre-existing, out of scope here, and worth closing. */
-        const outstanding = playersOf(roster).filter(p => !(wk.picks || {})[p.id]?.locked);
-        if (!outstanding.length) {
-          return res.status(200).json({ nudged: false, reason: 'everyone is already locked in', slug: wkRow.slug });
-        }
-        const when = new Date(wk.deadline).toLocaleString('en-US',
-          { timeZone: 'America/New_York', weekday: 'short', hour: 'numeric', minute: '2-digit' });
-        const tag = (wk.isTest || isSandbox(wkRow.slug)) ? '[TEST — no action needed] ' : '';
-        let texted = 0, emailed = 0;
-        for (const p of outstanding) {
-          const started = (wk.picks || {})[p.id];
-          const line = started
-            ? `your picks are SAVED but not locked in — lock them before ${when} ET or they don't count`
-            : `you haven't made your picks yet — they're due ${when} ET`;
-          if (p.canText) {
-            if (await sendSms(p.phone, `${tag}The Pool: ${p.name.split(' ')[0]}, ${line}. `
-              + `Your PIN: ${p.pin}. app.civicscope.io/pool/football/picks\nReply STOP to opt out.`)) texted++;
-          }
-          if (p.email && p.wantsEmail) {
-            const r = await fetch('https://api.resend.com/emails', {
-              method: 'POST',
-              headers: { Authorization: 'Bearer ' + process.env.RESEND_API_KEY, 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                from: 'The Football Pool <pool@civicscope.io>', reply_to: 'keith@anchoradvisorsnorth.com',
-                to: [p.email], subject: `${tag}⏰ ${wk.label || wkRow.slug} — picks due ${when} ET`,
-                html: `<div style="font-family:-apple-system,Segoe UI,Arial,sans-serif;font-size:15px;color:#101828">
-                  <p>${p.name.split(' ')[0]}, ${line}.</p>
-                  <p>Your PIN: <b>${p.pin}</b></p>
-                  <p><a href="https://app.civicscope.io/pool/football/picks" style="background:#c8a24b;color:#1a1300;font-weight:800;padding:11px 20px;border-radius:9px;text-decoration:none">Make your picks</a></p>
-                  <p style="color:#667085;font-size:12px">Locking is final — save without locking if you want to keep editing until the deadline.</p></div>`,
-              }),
-            });
-            if (r.ok) emailed++;
-          }
-        }
-        return res.status(200).json({
-          nudged: true, slug: wkRow.slug, deadline: wk.deadline,
-          outstanding: outstanding.map(p => p.name), texted, emailed,
-        });
+        const out = await runPicksReminder(prRows, new Date(), !!req.body.force,
+          { loadRoster, claim: claimReminder, sms: sendSms, email: sendPoolEmail, stamp: stampWeek, alert: alertOwner });
+        return res.status(out.status).json(out.body);
       }
 
       // ---- commissioner actions ----
